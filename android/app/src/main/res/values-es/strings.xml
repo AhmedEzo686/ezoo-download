@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Descargar con Ezoo</string>
+    <string name="ch_progress">Descargas en curso</string>
+    <string name="ch_done">Descargas completadas</string>
+</resources>

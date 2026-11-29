@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Ezoo ile indir</string>
+    <string name="ch_progress">Süren indirmeler</string>
+    <string name="ch_done">Biten indirmeler</string>
+</resources>

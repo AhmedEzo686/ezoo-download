@@ -99,20 +99,20 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                     DropdownMenu(expanded = shieldMenu, onDismissRequest = { shieldMenu = false }, containerColor = Color.White) {
                         Text(
                             when {
-                                !Shield.ready -> "قوائم الحماية لسه بتتجهز…"
-                                b.site == null -> "منع الإعلانات شغال"
-                                Shield.isAllowed(b.site) -> "منع الإعلانات متوقف في ${b.site}"
-                                else -> "اتمنع ${b.blockedHere} إعلان ومتتبع في الصفحة دي"
+                                !Shield.ready -> L.t("lists_preparing")
+                                b.site == null -> L.t("adblock_on")
+                                Shield.isAllowed(b.site) -> L.t("adblock_off_site", b.site)
+                                else -> L.t("blocked_here", b.blockedHere)
                             },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Ui.Label, fontSize = 14.sp,
                         )
                         if (b.site != null) {
                             DropdownMenuItem(
-                                text = { Text(if (Shield.isAllowed(b.site)) "شغّل منع الإعلانات في الموقع ده" else "وقّف منع الإعلانات في الموقع ده") },
+                                text = { Text(if (Shield.isAllowed(b.site)) L.t("site_on") else L.t("site_off")) },
                                 onClick = { shieldMenu = false; b.toggleSite() },
                             )
                         }
-                        DropdownMenuItem(text = { Text("إعدادات منع الإعلانات") }, onClick = { shieldMenu = false; onShieldSettings() })
+                        DropdownMenuItem(text = { Text(L.t("adblock_settings")) }, onClick = { shieldMenu = false; onShieldSettings() })
                     }
                 }
                 Row(
@@ -146,7 +146,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                         },
                         decorationBox = { inner ->
                             Box(contentAlignment = Alignment.CenterStart) {
-                                if (!editing && b.url.isEmpty()) Text("ابحث أو اكتب عنوان موقع", color = Ui.Muted, fontSize = 15.sp)
+                                if (!editing && b.url.isEmpty()) Text(L.t("search_hint"), color = Ui.Muted, fontSize = 15.sp)
                                 inner()
                             }
                         },
@@ -155,17 +155,17 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                 Box {
                     SquareButton({ menu = true }) { Text("☰", fontSize = 18.sp, color = Ui.Ink) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color.White) {
-                        if (b.canBack) DropdownMenuItem(text = { Text("رجوع") }, onClick = { menu = false; b.back() })
-                        if (b.canForward) DropdownMenuItem(text = { Text("قدام") }, onClick = { menu = false; b.forward() })
+                        if (b.canBack) DropdownMenuItem(text = { Text(L.t("back")) }, onClick = { menu = false; b.back() })
+                        if (b.canForward) DropdownMenuItem(text = { Text(L.t("forward")) }, onClick = { menu = false; b.forward() })
                         if (b.url.isNotEmpty()) {
-                            DropdownMenuItem(text = { Text("تحديث الصفحة") }, onClick = { menu = false; b.reload() })
-                            DropdownMenuItem(text = { Text("نسخ الرابط") }, onClick = {
+                            DropdownMenuItem(text = { Text(L.t("reload")) }, onClick = { menu = false; b.reload() })
+                            DropdownMenuItem(text = { Text(L.t("copy_link")) }, onClick = {
                                 menu = false
                                 ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("link", b.url))
-                                Toast.makeText(ctx, "اتنسخ", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, L.t("copied"), Toast.LENGTH_SHORT).show()
                             })
-                            DropdownMenuItem(text = { Text("حمّل من الصفحة دي") }, onClick = { menu = false; onAdd(b.videoSheet()) })
-                            DropdownMenuItem(text = { Text("افتح في متصفح تاني") }, onClick = {
+                            DropdownMenuItem(text = { Text(L.t("dl_from_page")) }, onClick = { menu = false; onAdd(b.videoSheet()) })
+                            DropdownMenuItem(text = { Text(L.t("open_other")) }, onClick = {
                                 menu = false
                                 try {
                                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(b.url)))
@@ -173,7 +173,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                                 }
                             })
                         }
-                        DropdownMenuItem(text = { Text("إعدادات منع الإعلانات") }, onClick = { menu = false; onShieldSettings() })
+                        DropdownMenuItem(text = { Text(L.t("adblock_settings")) }, onClick = { menu = false; onShieldSettings() })
                     }
                 }
             }
@@ -210,7 +210,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        if (b.isVideoPage()) "⬇ حمّل الفيديو" else "⬇ $files ${if (files == 1) "ملف" else "ملفات"} في الصفحة",
+                        if (b.isVideoPage()) L.t("dl_video") else if (files == 1) L.t("file_on_page") else L.t("files_on_page", files),
                         color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
                     )
                 }
@@ -231,7 +231,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                 ) {
                     Text("🛡 " + n.text, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (n.url != null) {
-                        Text("افتح", color = Color(0xFFB9A8FF), fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable { b.openNotice() }.padding(8.dp))
+                        Text(L.t("open"), color = Color(0xFFB9A8FF), fontWeight = FontWeight.ExtraBold, modifier = Modifier.clickable { b.openNotice() }.padding(8.dp))
                     }
                     Text("✕", color = Color.White, modifier = Modifier.clickable { b.notice = null }.padding(8.dp))
                 }
@@ -252,18 +252,18 @@ private fun StartPage(b: Browser) {
         Box(Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(Ui.Gradient), contentAlignment = Alignment.Center) {
             Text("E", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 36.sp)
         }
-        Text("متصفح Ezoo", fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = Ui.Ink)
-        Text("من غير إعلانات، ونوافذ منبثقة، وتتبع · وأي ملف أو فيديو تقدر تحمله", color = Ui.Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
-        Field(q, { q = it }, placeholder = "ابحث أو اكتب عنوان موقع", trailing = {
+        Text(L.t("ezoo_browser"), fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, color = Ui.Ink)
+        Text(L.t("browser_tagline"), color = Ui.Muted, fontSize = 14.sp, textAlign = TextAlign.Center)
+        Field(q, { q = it }, placeholder = L.t("search_hint"), trailing = {
             Text(
-                "روح",
+                L.t("go"),
                 color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { b.open(q) }.padding(horizontal = 10.dp, vertical = 6.dp),
             )
         })
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Stat("${Shield.adsBlocked}", "إعلان ومتتبع اتمنع", Modifier.weight(1f))
-            Stat("${Shield.popupsBlocked}", "نافذة وتحويل اتمنع", Modifier.weight(1f))
+            Stat("${Shield.adsBlocked}", L.t("stat_ads"), Modifier.weight(1f))
+            Stat("${Shield.popupsBlocked}", L.t("stat_popups"), Modifier.weight(1f))
         }
     }
 }
@@ -290,8 +290,8 @@ fun ShieldSettings(onBack: () -> Unit) {
     var sites by remember { mutableStateOf(false) }
     BackHandler { if (sites) sites = false else onBack() }
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (sites) "المواقع المسموحة" else "منع الإعلانات") {
-            SquareButton({ if (sites) sites = false else onBack() }) { Text("→", fontSize = 18.sp, color = Ui.Ink, fontWeight = FontWeight.Bold) }
+        TopBar(if (sites) L.t("allowed_sites") else L.t("adblock")) {
+            SquareButton({ if (sites) sites = false else onBack() }) { Text(if (L.rtl) "→" else "←", fontSize = 18.sp, color = Ui.Ink, fontWeight = FontWeight.Bold) }
         }
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
@@ -300,53 +300,53 @@ fun ShieldSettings(onBack: () -> Unit) {
             if (sites) {
                 if (Shield.allowed.isEmpty()) {
                     Text(
-                        "مفيش مواقع مسموحة.\nمن المتصفح: دوس على 🛡 واختار \"وقّف منع الإعلانات في الموقع ده\".",
+                        L.t("no_allowed"),
                         color = Ui.Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(24.dp),
                     )
                 }
                 Shield.allowed.sorted().forEach { s ->
                     Card {
                         Text(s, fontWeight = FontWeight.Bold, color = Ui.Ink, modifier = Modifier.weight(1f), style = TextStyle(textDirection = TextDirection.Ltr))
-                        Text("شيل", color = Ui.Red, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { Shield.allow(s, false) }.padding(8.dp))
+                        Text(L.t("remove_short"), color = Ui.Red, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { Shield.allow(s, false) }.padding(8.dp))
                     }
                 }
                 return@Column
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat("%,d".format(Shield.adsBlocked), "إعلان اتمنع", Modifier.weight(1f))
-                Stat("%,d".format(Shield.popupsBlocked), "نافذة منبثقة", Modifier.weight(1f))
+                Stat("%,d".format(Shield.adsBlocked), L.t("stat_ads_short"), Modifier.weight(1f))
+                Stat("%,d".format(Shield.popupsBlocked), L.t("stat_popups_short"), Modifier.weight(1f))
             }
-            Toggle("منع الإعلانات", "قوائم مفتوحة بتتحدّث لوحدها", Shield.ads) { Shield.set("ads", it) }
-            Toggle("منع النوافذ المنبثقة", "والتحويل لمواقع تانية لوحدها", Shield.popups) { Shield.set("popups", it) }
-            Toggle("منع التتبع", "عدّادات الزيارات وملفات التتبع", Shield.trackers) { Shield.set("trackers", it) }
-            Toggle("إخفاء طلبات الكوكيز", "الرسايل اللي بتغطي الصفحة", Shield.cookies) { Shield.set("cookies", it) }
-            Toggle("إخفاء الحاجات المزعجة", "إشعارات وتطبيقات بتطلع فوق الصفحة", Shield.annoyances) { Shield.set("annoyances", it) }
+            Toggle(L.t("t_ads"), L.t("t_ads_sub"), Shield.ads) { Shield.set("ads", it) }
+            Toggle(L.t("t_popups"), L.t("t_popups_sub"), Shield.popups) { Shield.set("popups", it) }
+            Toggle(L.t("t_trackers"), L.t("t_trackers_sub"), Shield.trackers) { Shield.set("trackers", it) }
+            Toggle(L.t("t_cookies"), L.t("t_cookies_sub"), Shield.cookies) { Shield.set("cookies", it) }
+            Toggle(L.t("t_annoy"), L.t("t_annoy_sub"), Shield.annoyances) { Shield.set("annoyances", it) }
             Card(Modifier.clickable { sites = true }) {
                 Column(Modifier.weight(1f)) {
-                    Text("المواقع المسموحة", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
-                    Text("مواقع مش عايز تمنع فيها الإعلانات", color = Ui.Muted, fontSize = 13.sp)
+                    Text(L.t("allowed_sites"), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
+                    Text(L.t("allowed_sub"), color = Ui.Muted, fontSize = 13.sp)
                 }
-                Text("‹ ${Shield.allowed.size}", color = Ui.Violet, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                Text((if (L.rtl) "‹ " else "› ") + Shield.allowed.size, color = Ui.Violet, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
             }
             Card {
                 Column(Modifier.weight(1f)) {
-                    Text("القوائم", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
+                    Text(L.t("lists"), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
                     val t = Shield.listsTime
                     Text(
-                        Shield.status.ifEmpty {
-                            if (t == 0L) "لسه متحملتش" else "آخر تحديث: " + SimpleDateFormat("d/M · h:mm a", Locale("ar")).format(Date(t * 1000))
+                        Shield.status.let { if (it.isEmpty()) "" else L.t(it) }.ifEmpty {
+                            if (t == 0L) L.t("never_loaded") else L.t("last_update", SimpleDateFormat("d/M · HH:mm", Locale.US).format(Date(t * 1000)))
                         },
                         color = Ui.Muted, fontSize = 13.sp,
                     )
                 }
                 Text(
-                    "تحديث",
+                    L.t("update"),
                     color = Ui.Violet, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { Shield.updateNow(ctx) }.padding(8.dp),
                 )
             }
             Text(
-                "قوائم الحماية قوائم مفتوحة معروفة (منها قايمة للمواقع العربية)، بتتحمل من مصادرها وبتتحدث لوحدها كل كام يوم.",
+                L.t("lists_note"),
                 color = Ui.Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp),
             )
         }

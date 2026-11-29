@@ -85,7 +85,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
     LaunchedEffect(link) {
         val url = link.trim()
         if (!Files.isLink(url)) {
-            found = if (url.isEmpty()) Found.Empty else Found.Problem("ده مش رابط تحميل")
+            found = if (url.isEmpty()) Found.Empty else Found.Problem(L.t("not_link"))
             return@LaunchedEffect
         }
         val same = url == first.link.trim()
@@ -112,9 +112,9 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                 onFailure = {
                     if (same && first.media.isNotEmpty()) {
                         picked = "media:0"
-                        Found.Problem("مالقيتش جودات للفيديو ده، بس فيه ملفات في الصفحة تحت")
+                        Found.Problem(L.t("no_qualities_media"))
                     } else {
-                        Found.Problem("مالقيتش فيديو في الرابط ده: ${it.message}")
+                        Found.Problem(L.t("no_video", it.message))
                     }
                 },
             )
@@ -151,7 +151,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             f is Found.LookingVideo || f is Found.Checking -> return
             else -> {
                 if (Engine.find(url) != 0L) {
-                    Toast.makeText(ctx, "الرابط ده موجود في القائمة", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, L.t("in_list"), Toast.LENGTH_SHORT).show()
                     return
                 }
                 Engine.add(
@@ -162,11 +162,11 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             }
         }
         if (id == 0L) {
-            Toast.makeText(ctx, "ماقدرتش أضيف التحميل", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, L.t("cant_add"), Toast.LENGTH_SHORT).show()
             return
         }
         if (start) DownloadService.start(ctx)
-        Toast.makeText(ctx, if (start) "التحميل بدأ" else "اتضاف للقائمة", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, if (start) L.t("started") else L.t("added_later"), Toast.LENGTH_SHORT).show()
         onClose()
     }
 
@@ -179,12 +179,12 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                 .imePadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            Text(if (first.dialog) "تفاصيل التحميل" else "تحميل جديد", fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Ui.Ink)
+            Text(if (first.dialog) L.t("dl_details") else L.t("new_dl"), fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Ui.Ink)
 
-            Label(if (fromClipboard) "الرابط (اتلقط من الحافظة)" else "الرابط")
+            Label(if (fromClipboard) L.t("link_clip") else L.t("link"))
             Field(link, { link = it; fromClipboard = false }, placeholder = "https://…", trailing = {
                 Text(
-                    "لصق",
+                    L.t("paste"),
                     color = Ui.Violet,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
@@ -196,20 +196,20 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
 
             when (val f = found) {
                 Found.Empty -> {}
-                Found.Checking -> Waiting("بيشوف الرابط…")
-                Found.LookingVideo -> Waiting("بيدور على الفيديو والجودات…")
+                Found.Checking -> Waiting(L.t("checking"))
+                Found.LookingVideo -> Waiting(L.t("looking_video"))
                 is Found.Problem -> Text(f.text, color = Ui.Red, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                 is Found.Video -> VideoChoices(f.page, picked) { picked = it }
                 is Found.File -> {
-                    Label("اسم الملف")
-                    Field(name, { name = it; nameEdited = true }, placeholder = "من السيرفر")
+                    Label(L.t("file_name"))
+                    Field(name, { name = it; nameEdited = true }, placeholder = L.t("from_server"))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Label("الحجم")
-                            Box_(f.size?.let { Format.size(it) } ?: "مش معروف")
+                            Label(L.t("size"))
+                            Box_(f.size?.let { Format.size(it) } ?: L.t("unknown"))
                         }
                         Column(Modifier.weight(1f)) {
-                            Label("الاتصالات")
+                            Label(L.t("connections"))
                             Box {
                                 Box_("$connections ▾", Modifier.clickable { connMenu = true })
                                 DropdownMenu(expanded = connMenu, onDismissRequest = { connMenu = false }, containerColor = Color.White) {
@@ -220,13 +220,13 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                             }
                         }
                     }
-                    Label("مكان الحفظ (دوس علشان تغيره)")
+                    Label(L.t("save_to_tap"))
                     FolderBox(folder ?: Engine.folderFor(name.ifBlank { f.name })) { Folders.pick(ctx) { folder = it } }
                 }
             }
 
             if (first.media.isNotEmpty() && link.trim() == first.link.trim()) {
-                Label("ملفات تانية في الصفحة")
+                Label(L.t("other_files"))
                 first.media.forEachIndexed { i, m ->
                     val key = "media:$i"
                     val on = picked == key
@@ -250,7 +250,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                             style = TextStyle(textDirection = TextDirection.Ltr),
                         )
                         Text(
-                            if (m.kind in setOf("m3u8", "mpd")) "بث" else m.kind.uppercase(),
+                            if (m.kind in setOf("m3u8", "mpd")) L.t("stream") else m.kind.uppercase(),
                             fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = Ui.Label,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Ui.Chip).padding(horizontal = 8.dp, vertical = 2.dp),
                         )
@@ -262,7 +262,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             val mediaPick = picked?.takeIf { it.startsWith("media:") }?.removePrefix("media:")?.toIntOrNull()?.let { first.media.getOrNull(it) }
             if (f2 is Found.Video || mediaPick != null) {
                 val ext = mediaPick?.kind ?: (f2 as? Found.Video)?.page?.qualities?.firstOrNull { it.key == picked }?.ext ?: "mp4"
-                Label("مكان الحفظ (دوس علشان تغيره)")
+                Label(L.t("save_to_tap"))
                 FolderBox(folder ?: Engine.folderFor("video.$ext")) { Folders.pick(ctx) { folder = it } }
             }
 
@@ -277,7 +277,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                         .background(if (ready) Ui.Gradient else androidx.compose.ui.graphics.SolidColor(Color(0xFFB9B3E8)))
                         .clickable(enabled = ready) { add(true) },
                     contentAlignment = Alignment.Center,
-                ) { Text("⬇ ابدأ التحميل", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                ) { Text(L.t("start_dl"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
                 Box(
                     Modifier
                         .weight(1f)
@@ -286,7 +286,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                         .background(Ui.Chip)
                         .clickable(enabled = ready) { add(false) },
                     contentAlignment = Alignment.Center,
-                ) { Text("بعدين", color = Ui.Label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                ) { Text(L.t("later"), color = Ui.Label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
             }
         }
     }
@@ -329,7 +329,7 @@ private fun FolderBox(path: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("📁 " + Folders.show(path), fontSize = 15.sp, color = Ui.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text("تغيير", color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(L.t("change"), color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
 
@@ -378,11 +378,11 @@ private fun VideoChoices(page: VideoPage, picked: String?, onPick: (String) -> U
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                page.title.ifBlank { "فيديو" },
+                page.title.ifBlank { L.t("video") },
                 fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Ui.Ink, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = TextDirection.Content),
             )
-            Text("لقيت فيديو في الرابط · اختار الجودة", color = Ui.Muted, fontSize = 13.sp)
+            Text(L.t("found_video"), color = Ui.Muted, fontSize = 13.sp)
         }
     }
     Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
@@ -401,7 +401,7 @@ private fun VideoChoices(page: VideoPage, picked: String?, onPick: (String) -> U
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(if (q.audio) "صوت بس" else q.label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Ui.Ink)
+                    Text(if (q.audio) L.t("audio_only") else q.label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Ui.Ink)
                     if (q.sub.isNotBlank()) Text(q.sub, fontSize = 12.sp, color = Ui.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(

@@ -61,7 +61,7 @@ fun EzooTheme(content: @Composable () -> Unit) {
         ),
         typography = type,
     ) {
-        // the app is in Arabic: right to left on every phone
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl, content = content)
+        // right to left in Arabic, whatever the phone's language
+        CompositionLocalProvider(LocalLayoutDirection provides if (L.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr, content = content)
     }
 }

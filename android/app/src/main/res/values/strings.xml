@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ezoo Download</string>
-    <string name="share_label">تحميل بـ Ezoo</string>
-    <string name="ch_progress">التحميلات الشغالة</string>
-    <string name="ch_done">التحميلات اللي خلصت</string>
+    <string name="share_label">Download with Ezoo</string>
+    <string name="ch_progress">Downloads in progress</string>
+    <string name="ch_done">Finished downloads</string>
 </resources>

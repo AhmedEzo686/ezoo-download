@@ -23,7 +23,7 @@ object Folders {
             if (uri == null) return@launch
             val path = pathOf(uri)
             if (path == null) {
-                Toast.makeText(ctx, "الفولدر ده مينفعش، اختار فولدر من ذاكرة الموبايل أو الكارت", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, L.t("folder_bad"), Toast.LENGTH_LONG).show()
                 return@launch
             }
             if (writable(path)) {
@@ -31,7 +31,7 @@ object Folders {
                 return@launch
             }
             if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-                Toast.makeText(ctx, "اسمح لـ Ezoo Download بالوصول لكل الملفات، وبعدين اختار الفولدر تاني", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, L.t("folder_access"), Toast.LENGTH_LONG).show()
                 try {
                     ctx.startActivity(
                         Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
@@ -41,7 +41,7 @@ object Folders {
                     ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             } else {
-                Toast.makeText(ctx, "البرنامج مش قادر يكتب في الفولدر ده", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, L.t("folder_cant_write"), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -83,8 +83,8 @@ object Folders {
     fun show(path: String): String {
         val main = Environment.getExternalStorageDirectory().path
         val p = when {
-            path.startsWith(main) -> "الذاكرة" + path.removePrefix(main)
-            path.startsWith("/storage/") -> "الكارت" + path.removePrefix("/storage/").let { "/" + it.substringAfter('/', "") }
+            path.startsWith(main) -> L.t("storage_main") + path.removePrefix(main)
+            path.startsWith("/storage/") -> L.t("storage_card") + path.removePrefix("/storage/").let { "/" + it.substringAfter('/', "") }
             else -> path
         }
         return p.trimEnd('/').split('/').filter { it.isNotEmpty() }.joinToString(" / ")

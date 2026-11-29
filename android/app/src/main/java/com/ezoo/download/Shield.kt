@@ -88,7 +88,7 @@ object Shield {
     }.joinToString(",")
 
     private fun load() {
-        status = "بيجهز قوائم الحماية…"
+        status = "lists_loading"
         val n = AdBlock.load(dir.path, groups())
         ready = n > 0
         status = ""
@@ -96,7 +96,7 @@ object Shield {
 
     /** Fetch the lists now (also from the settings: "تحديث"). */
     fun update() {
-        status = "بيحدّث قوائم الحماية…"
+        status = "lists_updating"
         val r = try {
             JSONObject(AdBlock.update(dir.path))
         } catch (_: Exception) {
@@ -104,7 +104,7 @@ object Shield {
         }
         listsTime = AdBlock.listsTime(dir.path)
         load()
-        if (r.optInt("ok") == 0) status = "ماقدرش يحدّث القوائم (النت؟)"
+        if (r.optInt("ok") == 0) status = "lists_failed"
     }
 
     fun updateNow(ctx: Context) {

@@ -256,10 +256,10 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
         return WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Access-Control-Allow-Origin" to "*"), ByteArrayInputStream(bytes))
     }
 
-    private fun blockedPage(): String = """<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"></head>
+    private fun blockedPage(): String = """<!doctype html><html dir="${if (L.rtl) "rtl" else "ltr"}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"></head>
 <body style="font-family:sans-serif;background:#f6f7fb;color:#151826;display:flex;align-items:center;justify-content:center;height:90vh;margin:0">
-<div style="text-align:center;padding:24px"><div style="font-size:52px">🛡</div><h2>الصفحة دي إعلان واتمنعت</h2>
-<p style="color:#7b80a3">Ezoo Download منع الصفحة دي علشان هي في قوائم الإعلانات.</p></div></body></html>"""
+<div style="text-align:center;padding:24px"><div style="font-size:52px">🛡</div><h2>${L.t("blocked_page_title")}</h2>
+<p style="color:#7b80a3">${L.t("blocked_page_text")}</p></div></body></html>"""
 
     // ------------------------------------------------------------ the page
 
@@ -298,7 +298,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                         !Shield.isAllowed(pageHost) && siteOf(u.host) != siteOf(pageHost)
                     ) {
                         Shield.countPopup()
-                        notice = Notice("اتمنع تحويل لموقع تاني: ${u.host}", u.toString())
+                        notice = Notice(L.t("redirect_blocked", u.host), u.toString())
                         return true
                     }
                     prepare(u.toString())
@@ -396,7 +396,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                         go(target)
                     } else {
                         Shield.countPopup()
-                        notice = Notice("اتمنعت نافذة منبثقة", target)
+                        notice = Notice(L.t("popup_blocked"), target)
                     }
                     return true
                 }
@@ -437,7 +437,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
 
     private fun download(link: String, agent: String?, disposition: String?, mime: String?, length: Long) {
         if (!link.startsWith("http")) {
-            notice = Notice("الملف ده بيتعمل جوه الصفحة نفسها ومينفعش يتحمل من بره", null)
+            notice = Notice(L.t("blob_dl"), null)
             return
         }
         val name = URLUtil.guessFileName(link, disposition, mime)

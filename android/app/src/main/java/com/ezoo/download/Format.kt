@@ -4,12 +4,12 @@ import java.util.Locale
 
 /** Sizes, speeds and times as the app shows them ("412 من 860 ميجا"). */
 object Format {
-    private val UNITS = arrayOf("بايت", "ك.ب", "ميجا", "جيجا", "تيرا")
+    private val UNITS: List<String> get() = L.t("units").split(' ')
 
     private fun split(n: Long): Pair<String, Int> {
         var v = n.toDouble()
         var i = 0
-        while (v >= 1024 && i < UNITS.size - 1) {
+        while (v >= 1024 && i < 4) {
             v /= 1024
             i++
         }
@@ -27,10 +27,10 @@ object Format {
     fun of(done: Long, total: Long): String {
         val (d, du) = split(done)
         val (t, tu) = split(total)
-        return if (du == tu) "$d من $t ${UNITS[tu]}" else "$d ${UNITS[du]} من $t ${UNITS[tu]}"
+        return if (du == tu) L.t("of", d, "$t ${UNITS[tu]}") else L.t("of", "$d ${UNITS[du]}", "$t ${UNITS[tu]}")
     }
 
-    fun speed(n: Long): String = "${size(n)}/ث"
+    fun speed(n: Long): String = L.t("per_sec", size(n))
 
     fun time(secs: Long): String {
         val h = secs / 3600
@@ -45,7 +45,7 @@ object Format {
         val parts = mutableListOf<String>()
         parts += if (total != null && total > 0) of(done, total) else size(done)
         if (speed > 0) parts += speed(speed)
-        if (eta != null && eta > 0) parts += "فاضل ${time(eta)}"
+        if (eta != null && eta > 0) parts += L.t("left", time(eta))
         return parts.joinToString(" · ")
     }
 }

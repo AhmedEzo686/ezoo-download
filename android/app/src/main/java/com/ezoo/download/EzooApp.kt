@@ -14,6 +14,8 @@ import java.io.File
 class EzooApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // the app's language (the phone's, or the one picked in the settings)
+        L.init(this)
         channels()
         // Python for yt-dlp (video pages); it starts in a moment, here once
         try {

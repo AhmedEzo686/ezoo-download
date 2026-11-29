@@ -121,7 +121,7 @@ class DownloadService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .addAction(
-                0, "إيقاف الكل",
+                0, L.t("pause_all"),
                 PendingIntent.getService(
                     this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE_ALL),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -131,7 +131,7 @@ class DownloadService : Service() {
         val total = active.sumOf { it.total ?: 0L }
         val done = active.sumOf { if (it.total != null) it.done else 0L }
         val speed = active.sumOf { it.speed }
-        val title = if (active.size == 1) active[0].name else "${active.size} تحميلات شغالة"
+        val title = if (active.size == 1) active[0].name else L.t("n_running", active.size)
         b.setContentTitle(title)
             .setContentText(Format.progressLine(done, total.takeIf { it > 0 }, speed, null))
         if (total > 0) b.setProgress(1000, (done * 1000 / total).toInt(), false) else b.setProgress(0, 0, true)
@@ -144,7 +144,7 @@ class DownloadService : Service() {
         } else null
         return NotificationCompat.Builder(this, EzooApp.CH_DONE)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle(if (ok) "✓ التحميل خلص" else "التحميل فشل")
+            .setContentTitle(if (ok) L.t("n_done") else L.t("n_failed"))
             .setContentText(if (ok) d.name else listOfNotNull(d.name, d.error).joinToString(" - "))
             .setContentIntent(tap ?: openApp())
             .setAutoCancel(true)

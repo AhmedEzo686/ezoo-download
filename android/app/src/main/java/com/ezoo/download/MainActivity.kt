@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
     private val askPermissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
             if (got[Manifest.permission.WRITE_EXTERNAL_STORAGE] == false) {
-                Toast.makeText(this, "اسمح بالتخزين علشان الملفات تتحفظ في Download/Ezoo", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, L.t("storage_needed"), Toast.LENGTH_LONG).show()
             }
         }
 
@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Page(val icon: String, val label: String) {
-    Downloads("⬇️", "التحميلات"), Browser("🌐", "المتصفح"), Torrent("🧲", "تورنت"), Settings("⚙️", "الإعدادات")
+    Downloads("⬇️", "nav_downloads"), Browser("🌐", "nav_browser"), Torrent("🧲", "nav_torrent"), Settings("⚙️", "nav_settings")
 }
 
 /**
@@ -185,7 +185,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     }
     EzooApp.engineError?.let { err ->
         LaunchedEffect(err) {
-            Toast.makeText(ctx, "محرك التحميل ماشتغلش: $err", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, L.t("engine_error", err), Toast.LENGTH_LONG).show()
         }
     }
     BackHandler(enabled = page != Page.Downloads && !shield) { page = Page.Downloads }
@@ -264,7 +264,7 @@ private fun BottomBar(page: Page, onPick: (Page) -> Unit) {
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(p.icon, fontSize = 22.sp)
-                    Text(p.label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on) Ui.Violet else Ui.Muted)
+                    Text(L.t(p.label), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on) Ui.Violet else Ui.Muted)
                 }
             }
         }
@@ -294,7 +294,7 @@ fun SquareButton(onClick: () -> Unit, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-private enum class Tab(val label: String) { All("الكل"), Running("شغال"), Done("خلص"), Video("فيديو"), Torrent("تورنت") }
+private enum class Tab(val label: String) { All("tab_all"), Running("tab_running"), Done("tab_done"), Video("video"), Torrent("nav_torrent") }
 
 @Composable
 private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSettings: () -> Unit) {
@@ -306,23 +306,23 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
     BackHandler(enabled = searching) { searching = false; query = "" }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar(if (torrentsOnly) "تورنت" else "التحميلات") {
+        TopBar(if (torrentsOnly) L.t("nav_torrent") else L.t("nav_downloads")) {
             SquareButton({ searching = !searching; if (!searching) query = "" }) { Text("🔍", fontSize = 18.sp) }
             Box {
                 SquareButton({ menu = true }) { Text("⚙️", fontSize = 18.sp) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color.White) {
-                    DropdownMenuItem(text = { Text("استكمال الكل") }, onClick = {
+                    DropdownMenuItem(text = { Text(L.t("resume_all")) }, onClick = {
                         menu = false
                         Engine.startAll()
                         DownloadService.start(ctx)
                     })
-                    DropdownMenuItem(text = { Text("إيقاف الكل") }, onClick = { menu = false; Engine.pauseAll() })
-                    DropdownMenuItem(text = { Text("الإعدادات") }, onClick = { menu = false; onSettings() })
+                    DropdownMenuItem(text = { Text(L.t("pause_all")) }, onClick = { menu = false; Engine.pauseAll() })
+                    DropdownMenuItem(text = { Text(L.t("nav_settings")) }, onClick = { menu = false; onSettings() })
                 }
             }
         }
         if (searching) {
-            Field(query, { query = it }, placeholder = "دور باسم الملف", ltr = false, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+            Field(query, { query = it }, placeholder = L.t("search_name"), ltr = false, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
         }
         if (!torrentsOnly) {
             Row(
@@ -332,7 +332,7 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
                 Tab.entries.forEach { t ->
                     val on = t == tab
                     Text(
-                        t.label,
+                        L.t(t.label),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .background(if (on) Ui.Violet else Ui.Chip)
@@ -358,8 +358,8 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
         if (shown.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    if (torrentsOnly) "مفيش تورنت لسه.\nشارك رابط magnet لـ Ezoo، أو دوس + والصقه."
-                    else "مفيش تحميلات لسه.\nدوس + أو شارك أي رابط لـ Ezoo من أي تطبيق.",
+                    if (torrentsOnly) L.t("empty_torrent")
+                    else L.t("empty"),
                     color = Ui.Muted, textAlign = TextAlign.Center, fontSize = 15.sp,
                 )
             }
@@ -389,28 +389,20 @@ fun kindIcon(category: String, torrent: Boolean = false): Pair<String, Color> = 
     else -> "📁" to Color(0xFFF0F1F8)
 }
 
-fun kindName(category: String): String = when (category) {
-    "Video" -> "فيديو"
-    "Music" -> "صوت"
-    "Compressed" -> "مضغوط"
-    "Programs" -> "برامج"
-    "Documents" -> "مستندات"
-    "Images" -> "صور"
-    else -> "عام"
-}
+fun kindName(category: String): String = L.t("cat_" + category).let { if (it.startsWith("cat_")) L.t("cat_General") else it }
 
 private fun statusText(d: Download): String = when {
-    d.waiting -> "مستني النت يرجع…"
-    d.completed -> "✓ اتحمل · ${Format.size(d.total ?: d.done)} · ${kindName(d.category)}"
-    d.failed -> "فشل · " + (d.error ?: "")
+    d.waiting -> L.t("st_waiting_net")
+    d.completed -> "${L.t("st_done")} · ${Format.size(d.total ?: d.done)} · ${kindName(d.category)}"
+    d.failed -> L.t("st_failed") + " · " + (d.error ?: "")
     d.status == "Downloading" && d.torrent ->
-        listOfNotNull("تورنت", "${d.connections} مصدر".takeIf { d.connections > 0 }, Format.speed(d.speed).takeIf { d.speed > 0 })
+        listOfNotNull(L.t("nav_torrent"), L.t("sources", d.connections).takeIf { d.connections > 0 }, Format.speed(d.speed).takeIf { d.speed > 0 })
             .joinToString(" · ")
     d.status == "Downloading" -> Format.progressLine(d.done, d.total, d.speed, d.eta)
-    d.status == "Connecting" -> "بيتصل…"
-    d.status == "Queued" -> "في الانتظار"
-    d.status == "Assembling" -> "بيجهز الملف…"
-    else -> "⏸ متوقف" + if (d.done > 0) " · " + Format.progressLine(d.done, d.total, 0, null) else ""
+    d.status == "Connecting" -> L.t("st_connecting")
+    d.status == "Queued" -> L.t("st_queued")
+    d.status == "Assembling" -> L.t("st_assembling")
+    else -> L.t("st_paused") + if (d.done > 0) " · " + Format.progressLine(d.done, d.total, 0, null) else ""
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -421,13 +413,13 @@ private fun DownloadRow(d: Download) {
     fun open() {
         val i = Files.openIntent(ctx, d.path)
         if (i == null) {
-            Toast.makeText(ctx, "الملف مش موجود", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, L.t("file_missing"), Toast.LENGTH_SHORT).show()
             return
         }
         try {
             ctx.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
-            Toast.makeText(ctx, "مفيش تطبيق يفتح الملف ده", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, L.t("no_app"), Toast.LENGTH_SHORT).show()
         }
     }
     fun resume() {
@@ -482,23 +474,33 @@ private fun DownloadRow(d: Download) {
                 when {
                     d.running || d.queued -> PauseGlyph()
                     d.completed -> Text("↗", fontSize = 18.sp, color = Ui.Ink, fontWeight = FontWeight.Bold)
-                    d.failed -> Icon(Icons.Filled.Refresh, "حاول تاني", tint = Ui.Ink)
-                    else -> Icon(Icons.Filled.PlayArrow, "استكمال", tint = Ui.Ink)
+                    d.failed -> Icon(Icons.Filled.Refresh, L.t("retry"), tint = Ui.Ink)
+                    else -> Icon(Icons.Filled.PlayArrow, L.t("resume"), tint = Ui.Ink)
                 }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color.White) {
-            if (d.completed) DropdownMenuItem(text = { Text("فتح") }, onClick = { menu = false; open() })
-            if (d.running || d.queued) DropdownMenuItem(text = { Text("إيقاف") }, onClick = { menu = false; Engine.pause(d.id) })
-            if (d.paused) DropdownMenuItem(text = { Text("استكمال") }, onClick = { menu = false; resume() })
-            if (d.failed || d.completed) DropdownMenuItem(text = { Text("حمّل تاني") }, onClick = {
+            if (d.completed) DropdownMenuItem(text = { Text(L.t("open")) }, onClick = { menu = false; open() })
+            if (d.running || d.queued) DropdownMenuItem(text = { Text(L.t("pause")) }, onClick = { menu = false; Engine.pause(d.id) })
+            if (d.paused) DropdownMenuItem(text = { Text(L.t("resume")) }, onClick = { menu = false; resume() })
+            if (d.failed || d.completed) DropdownMenuItem(text = { Text(L.t("download_again")) }, onClick = {
                 menu = false
                 Engine.restart(d.id)
                 DownloadService.start(ctx)
             })
-            if (d.failed && d.error != null) DropdownMenuItem(text = { Text("السبب: ${d.error}", fontSize = 13.sp, color = Ui.Muted) }, onClick = { menu = false })
-            DropdownMenuItem(text = { Text("حذف من القائمة") }, onClick = { menu = false; Engine.remove(d.id, false) })
-            DropdownMenuItem(text = { Text("حذف مع الملف", color = Ui.Red) }, onClick = { menu = false; Engine.remove(d.id, true) })
+            if (d.failed && d.error != null) DropdownMenuItem(text = { Text(L.t("reason", d.error), fontSize = 13.sp, color = Ui.Muted) }, onClick = { menu = false })
+            if (d.completed) DropdownMenuItem(text = { Text(L.t("share")) }, onClick = {
+                menu = false
+                if (!FileActions.share(ctx, d.path)) Toast.makeText(ctx, L.t("file_missing"), Toast.LENGTH_SHORT).show()
+            })
+            if (d.completed) DropdownMenuItem(text = { Text(L.t("open_folder")) }, onClick = {
+                menu = false
+                if (!FileActions.openFolder(ctx, d.path)) {
+                    Toast.makeText(ctx, L.t("no_folder_app", Folders.show(java.io.File(d.path).parent ?: d.path)), Toast.LENGTH_LONG).show()
+                }
+            })
+            DropdownMenuItem(text = { Text(L.t("remove")) }, onClick = { menu = false; Engine.remove(d.id, false) })
+            DropdownMenuItem(text = { Text(L.t("remove_file"), color = Ui.Red) }, onClick = { menu = false; Engine.remove(d.id, true) })
         }
     }
 }
@@ -579,38 +581,77 @@ private fun SettingsScreen(onShield: () -> Unit) {
     var st by remember { mutableStateOf(Folders.settings()) }
     fun save(dir: String? = null, cat: Boolean = st.optBoolean("categoryFolders", true), conn: Int = st.optInt("connections", 8), max: Int = st.optInt("maxActive", 0)) {
         val err = Engine.setSettings(dir, cat, conn, max)
-        if (err != null) Toast.makeText(ctx, "ماتحفظش: $err", Toast.LENGTH_LONG).show()
+        if (err != null) Toast.makeText(ctx, L.t("not_saved", err), Toast.LENGTH_LONG).show()
         st = Folders.settings()
     }
     Column(Modifier.fillMaxSize()) {
-        TopBar("الإعدادات")
+        TopBar(L.t("nav_settings"))
         Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.clickable(onClick = onShield)) {
-                SettingCard("🛡", "منع الإعلانات في المتصفح", "${"%,d".format(Shield.adsBlocked)} إعلان اتمنع · القوائم والمواقع المسموحة ‹")
+                SettingCard("🛡", L.t("adblock_browser"), L.t("adblock_browser_sub", "%,d".format(Shield.adsBlocked)))
             }
+            LanguageCard()
             Box(Modifier.clickable { Folders.pick(ctx) { save(dir = it) } }) {
-                SettingCard("📁", "مكان الحفظ · دوس علشان تغيره", Folders.show(st.optString("dir")))
+                SettingCard("📁", L.t("save_folder_tap"), Folders.show(st.optString("dir")))
             }
             val default = EzooApp.downloadRoot().path
             if (st.optString("dir") != default) {
                 Text(
-                    "رجّع المكان الافتراضي (Download / Ezoo)",
+                    L.t("default_folder"),
                     color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { save(dir = default) }.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
-            OptionCard("🗂", "كل نوع في فولدر لوحده", "فيديو، صوت، برامج… كل واحد في فولدر جوه مكان الحفظ") {
+            OptionCard("🗂", L.t("cat_folders"), L.t("cat_folders_sub")) {
                 androidx.compose.material3.Switch(
                     checked = st.optBoolean("categoryFolders", true),
                     onCheckedChange = { save(cat = it) },
                     colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
                 )
             }
-            Choices("⚡", "عدد الاتصالات للملف الواحد", listOf(1, 2, 4, 8, 16, 32), st.optInt("connections", 8), { "$it" }) { save(conn = it) }
-            Choices("⬇️", "تحميلات في نفس الوقت", listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) "بلا حد" else "$it" }) { save(max = it) }
-            SettingCard("🎬", "الفيديوهات", "yt-dlp $ytdlp")
-            SettingCard("ℹ️", "Ezoo Download", "الإصدار $version · نسخة تجريبية")
+            Choices("⚡", L.t("conn_per_file"), listOf(1, 2, 4, 8, 16, 32), st.optInt("connections", 8), { "$it" }) { save(conn = it) }
+            Choices("⬇️", L.t("at_once"), listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) L.t("no_limit") else "$it" }) { save(max = it) }
+            SettingCard("🎬", L.t("videos"), "yt-dlp $ytdlp")
+            SettingCard("ℹ️", "Ezoo Download", L.t("version", version))
             Spacer(Modifier.height(90.dp))
+        }
+    }
+}
+
+@Composable
+private fun LanguageCard() {
+    val ctx = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(1.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Ui.Soft), contentAlignment = Alignment.Center) {
+                Text("🌍", fontSize = 22.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(L.t("language"), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            L.NAMES.forEach { (code, name) ->
+                val on = code == L.lang
+                Text(
+                    name,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (on) Ui.Violet else Ui.Chip)
+                        .clickable { L.set(ctx, code) }
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                    color = if (on) Color.White else Ui.Label,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                )
+            }
         }
     }
 }
