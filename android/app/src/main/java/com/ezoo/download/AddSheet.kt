@@ -74,7 +74,9 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var nameEdited by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<Found>(Found.Empty) }
-    var connections by remember { mutableStateOf(8) }
+    var connections by remember { mutableStateOf(Folders.settings().optInt("connections", 8).coerceIn(1, 32)) }
+    // a folder for this download only (null: the settings' folder)
+    var folder by remember { mutableStateOf<String?>(null) }
     var connMenu by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<String?>(null) }
 
@@ -140,11 +142,11 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
         val same = url == first.link.trim()
         val pickedMedia = picked?.takeIf { it.startsWith("media:") }?.removePrefix("media:")?.toIntOrNull()?.let { first.media.getOrNull(it) }
         val id = when {
-            pickedMedia != null -> Engine.add(pickedMedia.url, null, pickedMedia.referer, first.cookies, first.userAgent, connections, start)
+            pickedMedia != null -> Engine.add(pickedMedia.url, null, pickedMedia.referer, first.cookies, first.userAgent, connections, folder, start)
             !Files.isLink(url) -> 0L
             f is Found.Video -> {
                 val key = picked ?: return
-                Engine.addVideo(f.page.page, key, null, start)
+                Engine.addVideo(f.page.page, key, null, folder, start)
             }
             f is Found.LookingVideo || f is Found.Checking -> return
             else -> {
@@ -155,7 +157,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                 Engine.add(
                     url, name.trim().ifEmpty { null },
                     if (same) first.referer else null, if (same) first.cookies else null, if (same) first.userAgent else null,
-                    connections, start,
+                    connections, folder, start,
                 )
             }
         }
@@ -218,9 +220,8 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                             }
                         }
                     }
-                    val cat = Engine.categoryOf(name.ifBlank { f.name })
-                    Label("مكان الحفظ")
-                    Box_("📁 Download / Ezoo" + if (cat != "General") " / $cat" else "")
+                    Label("مكان الحفظ (دوس علشان تغيره)")
+                    FolderBox(folder ?: Engine.folderFor(name.ifBlank { f.name })) { Folders.pick(ctx) { folder = it } }
                 }
             }
 
@@ -255,6 +256,14 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                         )
                     }
                 }
+            }
+
+            val f2 = found
+            val mediaPick = picked?.takeIf { it.startsWith("media:") }?.removePrefix("media:")?.toIntOrNull()?.let { first.media.getOrNull(it) }
+            if (f2 is Found.Video || mediaPick != null) {
+                val ext = mediaPick?.kind ?: (f2 as? Found.Video)?.page?.qualities?.firstOrNull { it.key == picked }?.ext ?: "mp4"
+                Label("مكان الحفظ (دوس علشان تغيره)")
+                FolderBox(folder ?: Engine.folderFor("video.$ext")) { Folders.pick(ctx) { folder = it } }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -304,6 +313,23 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                 Box(Modifier.padding(top = 14.dp, bottom = 6.dp).size(46.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFD5D8EA)))
             },
         ) { body() }
+    }
+}
+
+@Composable
+private fun FolderBox(path: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Ui.Field)
+            .border(1.dp, Ui.FieldLine, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("📁 " + Folders.show(path), fontSize = 15.sp, color = Ui.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text("تغيير", color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
 

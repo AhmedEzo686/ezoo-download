@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -84,7 +85,21 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    private var folderDone: ((android.net.Uri?) -> Unit)? = null
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        folderDone?.invoke(uri)
+        folderDone = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        Folders.launch = { done ->
+            folderDone = done
+            try {
+                pickFolder.launch(null)
+            } catch (_: Exception) {
+                folderDone = null
+            }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE),
             navigationBarStyle = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE),
@@ -561,16 +576,101 @@ private fun SettingsScreen(onShield: () -> Unit) {
     } catch (_: Exception) {
         ""
     }
+    var st by remember { mutableStateOf(Folders.settings()) }
+    fun save(dir: String? = null, cat: Boolean = st.optBoolean("categoryFolders", true), conn: Int = st.optInt("connections", 8), max: Int = st.optInt("maxActive", 0)) {
+        val err = Engine.setSettings(dir, cat, conn, max)
+        if (err != null) Toast.makeText(ctx, "ماتحفظش: $err", Toast.LENGTH_LONG).show()
+        st = Folders.settings()
+    }
     Column(Modifier.fillMaxSize()) {
         TopBar("الإعدادات")
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.clickable(onClick = onShield)) {
                 SettingCard("🛡", "منع الإعلانات في المتصفح", "${"%,d".format(Shield.adsBlocked)} إعلان اتمنع · القوائم والمواقع المسموحة ‹")
             }
-            SettingCard("📁", "مكان الحفظ", "Download / Ezoo — كل نوع في فولدر (Video، Music، Programs…)")
-            SettingCard("⚡", "الاتصالات", "لحد 16 اتصال للملف الواحد، وتقدر تغيرها في كل تحميل")
+            Box(Modifier.clickable { Folders.pick(ctx) { save(dir = it) } }) {
+                SettingCard("📁", "مكان الحفظ · دوس علشان تغيره", Folders.show(st.optString("dir")))
+            }
+            val default = EzooApp.downloadRoot().path
+            if (st.optString("dir") != default) {
+                Text(
+                    "رجّع المكان الافتراضي (Download / Ezoo)",
+                    color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { save(dir = default) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            OptionCard("🗂", "كل نوع في فولدر لوحده", "فيديو، صوت، برامج… كل واحد في فولدر جوه مكان الحفظ") {
+                androidx.compose.material3.Switch(
+                    checked = st.optBoolean("categoryFolders", true),
+                    onCheckedChange = { save(cat = it) },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
+                )
+            }
+            Choices("⚡", "عدد الاتصالات للملف الواحد", listOf(1, 2, 4, 8, 16, 32), st.optInt("connections", 8), { "$it" }) { save(conn = it) }
+            Choices("⬇️", "تحميلات في نفس الوقت", listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) "بلا حد" else "$it" }) { save(max = it) }
             SettingCard("🎬", "الفيديوهات", "yt-dlp $ytdlp")
             SettingCard("ℹ️", "Ezoo Download", "الإصدار $version · نسخة تجريبية")
+            Spacer(Modifier.height(90.dp))
+        }
+    }
+}
+
+@Composable
+private fun OptionCard(icon: String, title: String, sub: String, end: @Composable () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .shadow(1.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Ui.Soft), contentAlignment = Alignment.Center) {
+            Text(icon, fontSize = 22.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
+            Text(sub, color = Ui.Muted, fontSize = 13.sp)
+        }
+        end()
+    }
+}
+
+@Composable
+private fun Choices(icon: String, title: String, values: List<Int>, now: Int, label: (Int) -> String, onPick: (Int) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(1.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Ui.Soft), contentAlignment = Alignment.Center) {
+                Text(icon, fontSize = 22.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            values.forEach { v ->
+                val on = v == now
+                Text(
+                    label(v),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (on) Ui.Violet else Ui.Chip)
+                        .clickable { onPick(v) }
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                    color = if (on) Color.White else Ui.Label,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                )
+            }
         }
     }
 }

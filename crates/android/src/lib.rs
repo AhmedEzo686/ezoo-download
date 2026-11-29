@@ -50,15 +50,20 @@ fn init(data_dir: PathBuf, download_dir: PathBuf, native_dir: Option<PathBuf>) -
         std::env::set_var("EZOO_FFMPEG", ff);
     }
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().thread_name("ezoo").build()?;
+    let marker = data_dir.join("android-folder");
     let mgr = Manager::new(rt.handle().clone(), data_dir)?;
     let mut s = mgr.settings();
-    if s.download_dir != download_dir || !s.category_folders {
+    // the first start: Download/Ezoo, each kind in its folder. Afterwards
+    // the user's own choice (the app's settings) stays
+    let first = !marker.exists() && s.download_dir != download_dir;
+    if first || !s.download_dir.is_absolute() {
         s.download_dir = download_dir;
         s.category_folders = true;
         // a phone: fewer connections at a time than a computer
         s.connections = s.connections.min(16);
         mgr.set_settings(s)?;
     }
+    let _ = std::fs::write(&marker, b"1");
     let _ = ENGINE.set(Engine { _rt: rt, mgr });
     Ok(())
 }
@@ -93,6 +98,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_add<'l>(
     cookies: JString<'l>,
     user_agent: JString<'l>,
     connections: jint,
+    save_dir: JString<'l>,
     start: jboolean,
 ) -> jlong {
     let Some(m) = mgr() else { return 0 };
@@ -108,6 +114,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_add<'l>(
         file_name: text(&mut env, &file_name),
         headers,
         connections: (connections > 0).then_some(connections as u32),
+        save_dir: text(&mut env, &save_dir).map(PathBuf::from),
         start: start != JNI_FALSE,
         ..Default::default()
     };
@@ -198,7 +205,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_list<'l>(mut env: JN
             json!({
                 "id": d.id,
                 "name": d.file_name,
-                "path": d.save_path.join(&d.file_name),
+                "path": d.save_path,
                 "category": d.category,
                 "kind": format!("{:?}", d.kind),
                 "status": format!("{:?}", d.status),
@@ -342,11 +349,13 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_addVideo<'l>(
     page: JString<'l>,
     key: JString<'l>,
     title: JString<'l>,
+    save_dir: JString<'l>,
     start: jboolean,
 ) -> jlong {
     let Some(m) = mgr() else { return 0 };
     let (Some(page), Some(key)) = (text(&mut env, &page), text(&mut env, &key)) else { return 0 };
     let title = text(&mut env, &title);
+    let save_dir = text(&mut env, &save_dir).map(PathBuf::from);
     let found = {
         let list = VIDEOS.lock().unwrap_or_else(|p| p.into_inner());
         list.iter()
@@ -365,6 +374,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_addVideo<'l>(
         audio_url: opt.audio_url.clone(),
         source_page: Some(page),
         source_key: Some(opt.key.clone()),
+        save_dir,
         start: start != JNI_FALSE,
         ..Default::default()
     };
@@ -469,4 +479,60 @@ pub extern "system" fn Java_com_ezoo_download_engine_AdBlock_generic<'l>(
     let ids = split(text(&mut env, &ids));
     let r = adblock::generic(&url, &classes, &ids);
     jtext(&mut env, &r)
+}
+
+/// The settings the app shows (JSON: dir, categoryFolders, connections, maxActive).
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_settings<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>) -> jstring {
+    let Some(m) = mgr() else { return jtext(&mut env, "{}") };
+    let s = m.settings();
+    let out = json!({
+        "dir": s.download_dir,
+        "categoryFolders": s.category_folders,
+        "connections": s.connections,
+        "maxActive": s.max_active,
+    });
+    jtext(&mut env, &out.to_string())
+}
+
+/// Change them (empty dir / 0: as it is). Null when saved, else why not.
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_setSettings<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    dir: JString<'l>,
+    category_folders: jboolean,
+    connections: jint,
+    max_active: jint,
+) -> jstring {
+    let Some(m) = mgr() else { return jtext(&mut env, "the engine is not running") };
+    let mut s = m.settings();
+    if let Some(d) = text(&mut env, &dir) {
+        s.download_dir = PathBuf::from(d);
+    }
+    s.category_folders = category_folders != JNI_FALSE;
+    if connections > 0 {
+        s.connections = (connections as u32).min(32);
+    }
+    if max_active >= 0 {
+        s.max_active = max_active as u32;
+    }
+    match m.set_settings(s) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => jtext(&mut env, &format!("{e:#}")),
+    }
+}
+
+/// The folder a file of this name goes to with the settings now.
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_folderFor<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    name: JString<'l>,
+) -> jstring {
+    let Some(m) = mgr() else { return jtext(&mut env, "") };
+    let name = text(&mut env, &name).unwrap_or_default();
+    let s = m.settings();
+    let dir = s.dir_for(&s.category_of(&name, ""));
+    jtext(&mut env, &dir.to_string_lossy())
 }

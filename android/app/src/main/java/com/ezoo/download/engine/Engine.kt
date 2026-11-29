@@ -15,7 +15,7 @@ object Engine {
     /** A new download (started at once when [start]): its number (0 = not added). */
     external fun add(
         url: String, fileName: String?, referer: String?, cookies: String?, userAgent: String?,
-        connections: Int, start: Boolean,
+        connections: Int, saveDir: String?, start: Boolean,
     ): Long
 
     /** What the link gives (JSON: page, name, size, category / error). Waits for the server. */
@@ -28,7 +28,16 @@ object Engine {
     external fun videoOptions(page: String, info: String): String
 
     /** Download a quality given by [videoOptions]: its number (0 = not added). */
-    external fun addVideo(page: String, key: String, title: String?, start: Boolean): Long
+    external fun addVideo(page: String, key: String, title: String?, saveDir: String?, start: Boolean): Long
+
+    /** The settings (JSON: dir, categoryFolders, connections, maxActive). */
+    external fun settings(): String
+
+    /** Change them (null dir: as it is). Null when saved, else why not. */
+    external fun setSettings(dir: String?, categoryFolders: Boolean, connections: Int, maxActive: Int): String?
+
+    /** The folder a file of this name goes to with the settings now. */
+    external fun folderFor(name: String): String
 
     /** The number of the download of this link already in the list, else 0. */
     external fun find(url: String): Long
