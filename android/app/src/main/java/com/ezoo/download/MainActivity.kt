@@ -751,7 +751,7 @@ private fun AppearanceCard() {
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
                         .background(if (on) Ui.Violet else Ui.Chip)
-                        .clickable { Ui.setMode(i) }
+                        .clickable { Ui.pickMode(i) }
                         .padding(horizontal = 16.dp, vertical = 5.dp),
                     color = if (on) Color.White else Ui.Label,
                     fontWeight = FontWeight.Bold,
@@ -770,7 +770,7 @@ private fun AppearanceCard() {
                         .size(40.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(a), Color(b))))
-                        .clickable { Ui.setAccent(i) },
+                        .clickable { Ui.pickAccent(i) },
                     contentAlignment = Alignment.Center,
                 ) { if (on) Text("✓", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp) }
             }

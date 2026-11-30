@@ -54,12 +54,12 @@ object Ui {
         accent = p.getInt("accent", 0).coerceIn(0, ACCENTS.size - 1)
     }
 
-    fun setMode(m: Int) {
+    fun pickMode(m: Int) {
         mode = m
         prefs?.edit()?.putInt("themeMode", m)?.apply()
     }
 
-    fun setAccent(a: Int) {
+    fun pickAccent(a: Int) {
         accent = a
         prefs?.edit()?.putInt("accent", a)?.apply()
     }
