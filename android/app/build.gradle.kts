@@ -76,16 +76,6 @@ android {
     buildFeatures {
         compose = true
     }
-    // official versions: one APK per processor (half the size each); the
-    // app downloads the one of its phone when it updates itself
-    splits {
-        abi {
-            isEnable = System.getenv("EZOO_SPLIT") == "1"
-            reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
-        }
-    }
     packaging {
         // the libraries are put in the app's folder on the phone: ffmpeg
         // (libffmpeg.so) is a program, run from there

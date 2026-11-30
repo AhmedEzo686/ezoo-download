@@ -538,9 +538,9 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_folderFor<'l>(
 }
 
 // ------------------------------------------------------------ updates
-// The app updates itself like the Windows program: version-android-<abi>.json
-// of the latest release (signed with the same key as version.json), then
-// the APK of this phone's processor, checked by its SHA-256.
+// The app updates itself like the Windows program: version-android.json of
+// the latest release (signed with the same key as version.json), then the
+// one APK for every phone, checked by its SHA-256.
 
 static UPDATE_DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static UPDATE_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -556,7 +556,10 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateCheck<'l>(
     use swiftget_engine::selfupdate;
     let Some(m) = mgr() else { return jtext(&mut env, r#"{"error":"the engine is not running"}"#) };
     let abi = text(&mut env, &abi).unwrap_or_else(|| "arm64".into());
-    let url = format!("https://github.com/{}/releases/latest/download/version-android-{abi}.json", selfupdate::REPO);
+    // one APK for every phone (version-android.json); `abi` is kept for
+    // per-processor files if they ever come back
+    let _ = abi;
+    let url = format!("https://github.com/{}/releases/latest/download/version-android.json", selfupdate::REPO);
     let client = m.client();
     let r: anyhow::Result<Option<selfupdate::Release>> = m.runtime().block_on(async {
         let resp = client

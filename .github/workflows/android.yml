@@ -95,9 +95,9 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk "$N"
           echo "file=$N" >> "$GITHUB_OUTPUT"
           ls -la "$N"
-      # the official build: one APK per processor, signed with the official
+      # the official build: one APK for every phone, signed with the official
       # key (a preview with the test key until that key is in the
-      # repository's secrets), and version-android-<abi>.json signed with
+      # repository's secrets), and version-android.json signed with
       # the same update key as the Windows program's version.json
       # only for a release ("[release]" in the commit) or when started by
       # hand: the test APK above is what a test needs
@@ -118,30 +118,26 @@ jobs:
             echo "::notice::ANDROID_KEYSTORE_B64 is not set: the official build is a preview signed with the test key"
             KIND=preview
           fi
-          EZOO_SPLIT=1 gradle -p android assembleRelease --stacktrace
+          gradle -p android assembleRelease --stacktrace
           rm -f "$RUNNER_TEMP/official.keystore"
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p android-release
-          OUT=android/app/build/outputs/apk/release
-          cp "$OUT/app-arm64-v8a-release.apk" android-release/EzooDownload-Android-arm64.apk
-          cp "$OUT/app-armeabi-v7a-release.apk" android-release/EzooDownload-Android-arm32.apk
-          cp "$OUT/app-universal-release.apk" android-release/EzooDownload-Android.apk
-          for abi in arm64 arm32; do
-            F="EzooDownload-Android-$abi.apk"
-            H=$(sha256sum "android-release/$F" | cut -d' ' -f1)
-            SIG=""
-            if [ -n "$UPDATE_SIGNING_KEY" ]; then
-              SIG=$(cargo run --quiet --release -p swiftget-engine --example sign_update -- "$V" "$H")
-              [ ${#SIG} -eq 128 ] || { echo "could not sign version-android-$abi.json"; exit 1; }
-            fi
-            printf '{\n  "version": "%s",\n  "url": "https://github.com/%s/releases/download/v%s/%s",\n  "sha256": "%s",\n  "sig": "%s"\n}\n' \
-              "$V" "${{ github.repository }}" "$V" "$F" "$H" "$SIG" > "android-release/version-android-$abi.json"
-          done
+          # one APK for every phone (64- and 32-bit inside)
+          F=EzooDownload-Android.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "android-release/$F"
+          H=$(sha256sum "android-release/$F" | cut -d' ' -f1)
+          SIG=""
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            SIG=$(cargo run --quiet --release -p swiftget-engine --example sign_update -- "$V" "$H")
+            [ ${#SIG} -eq 128 ] || { echo "could not sign version-android.json"; exit 1; }
+          fi
+          printf '{\n  "version": "%s",\n  "url": "https://github.com/%s/releases/download/v%s/%s",\n  "sha256": "%s",\n  "sig": "%s"\n}\n' \
+            "$V" "${{ github.repository }}" "$V" "$F" "$H" "$SIG" > android-release/version-android.json
           echo "$KIND" > android-release/KIND.txt
           # whose signature it carries (the certificate's public fingerprint)
           echo "signature ($KIND):"
-          keytool -printcert -jarfile android-release/EzooDownload-Android-arm64.apk | grep -E "Owner:|SHA256:" | head -2
-          ls -la android-release; cat android-release/version-android-arm64.json
+          "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)/apksigner verify --print-certs "android-release/$F" | grep -E "Signer #1 certificate (DN|SHA-256)" || true
+          ls -la android-release; cat android-release/version-android.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: contains(github.event.head_commit.message, '[release]') || github.event_name == 'workflow_dispatch'
         with:
