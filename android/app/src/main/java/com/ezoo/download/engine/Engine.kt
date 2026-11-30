@@ -60,4 +60,13 @@ object Engine {
 
     /** Everything stops and the list is saved. */
     external fun shutdown()
+
+    /** A newer version for this phone ("arm64" / "arm32"): JSON, {} = none, {error}. */
+    external fun updateCheck(abi: String): String
+
+    /** Download that version's APK into [dir]: its path, or "!" + why not. */
+    external fun updateDownload(release: String, dir: String): String
+
+    /** How far that download is (0..1000, -1 = size unknown). */
+    external fun updateProgress(): Int
 }

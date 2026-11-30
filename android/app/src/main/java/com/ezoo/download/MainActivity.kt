@@ -114,6 +114,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        visible = true
+    }
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
+    }
+
+    companion object {
+        /** The app is on the screen (the updater may show Android's question). */
+        @Volatile
+        var visible = false
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         linkOf(intent)?.let { shared = it }
@@ -169,6 +185,8 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     val activity = LocalContext.current as ComponentActivity
     val browser = remember { Browser(activity) { adding = it } }
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
+    // updates: looked for by themselves (they can't be turned off)
+    LaunchedEffect(Unit) { Updater.startAuto(ctx) }
     LaunchedEffect(page) { if (page == Page.Browser) browser.resume() else browser.pause() }
 
     // the list, fresh every half second while the screen shows
@@ -195,6 +213,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(Ui.Page)) {
+        UpdateBanner()
         Box(Modifier.weight(1f)) {
             when {
                 shield -> ShieldSettings(onBack = { shield = false })
@@ -610,10 +629,58 @@ private fun SettingsScreen(onShield: () -> Unit) {
             }
             Choices("⚡", L.t("conn_per_file"), listOf(1, 2, 4, 8, 16, 32), st.optInt("connections", 8), { "$it" }) { save(conn = it) }
             Choices("⬇️", L.t("at_once"), listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) L.t("no_limit") else "$it" }) { save(max = it) }
+            UpdateCard()
             SettingCard("🎬", L.t("videos"), "yt-dlp $ytdlp")
             SettingCard("ℹ️", "Ezoo Download", L.t("version", version))
             Spacer(Modifier.height(90.dp))
         }
+    }
+}
+
+/** A new version waits: it stays on top until it is installed. */
+@Composable
+private fun UpdateBanner() {
+    val ctx = LocalContext.current
+    val s = Updater.state
+    if (s !is Updater.State.Ready) return
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Ui.Gradient)
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("⬆ " + L.t("upd_ready", s.version), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(
+            L.t("upd_install"),
+            color = Ui.Violet, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White).clickable { Updater.install(ctx, s.apk, s.version) }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun UpdateCard() {
+    val ctx = LocalContext.current
+    val s = Updater.state
+    val line = when (s) {
+        Updater.State.Idle -> L.t("version", Updater.current(ctx))
+        Updater.State.Checking -> L.t("upd_checking")
+        is Updater.State.Latest -> L.t("upd_latest", s.version)
+        is Updater.State.Downloading -> L.t("upd_downloading", s.version, if (s.permille >= 0) "${s.permille / 10}%" else "")
+        is Updater.State.Ready -> L.t("upd_ready", s.version)
+        Updater.State.Installing -> L.t("upd_installing")
+        is Updater.State.Failed -> L.t("upd_failed", s.why)
+    }
+    OptionCard("⬆️", L.t("upd_title"), line) {
+        val busy = s is Updater.State.Checking || s is Updater.State.Downloading || s is Updater.State.Installing
+        Text(
+            if (s is Updater.State.Ready) L.t("upd_install") else L.t("upd_check"),
+            color = if (busy) Ui.Muted else Ui.Violet, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) { Updater.check(ctx) }.padding(8.dp),
+        )
     }
 }
 

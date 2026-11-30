@@ -30,7 +30,18 @@ android {
     // test builds: the same key every build (the CI keeps it), so each
     // new test APK installs over the last one
     val testKey = System.getenv("EZOO_TEST_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
+    // the official key (the repository's secrets; never in the repository):
+    // every official version is signed with it, or phones refuse the update
+    val releaseKey = System.getenv("EZOO_RELEASE_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
     signingConfigs {
+        if (releaseKey != null) {
+            create("official") {
+                storeFile = releaseKey
+                storePassword = System.getenv("EZOO_RELEASE_STORE_PASSWORD")
+                keyAlias = System.getenv("EZOO_RELEASE_KEY_ALIAS")
+                keyPassword = System.getenv("EZOO_RELEASE_KEY_PASSWORD")
+            }
+        }
         if (testKey != null) {
             create("test") {
                 storeFile = testKey
@@ -47,6 +58,12 @@ android {
         }
         release {
             isMinifyEnabled = false
+            signingConfig = when {
+                releaseKey != null -> signingConfigs.getByName("official")
+                // a preview of the release build, with the test key
+                testKey != null -> signingConfigs.getByName("test")
+                else -> null
+            }
         }
     }
     compileOptions {
@@ -58,6 +75,16 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    // official versions: one APK per processor (half the size each); the
+    // app downloads the one of its phone when it updates itself
+    splits {
+        abi {
+            isEnable = System.getenv("EZOO_SPLIT") == "1"
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
+        }
     }
     packaging {
         // the libraries are put in the app's folder on the phone: ffmpeg

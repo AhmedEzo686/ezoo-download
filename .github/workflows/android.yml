@@ -95,6 +95,51 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk "$N"
           echo "file=$N" >> "$GITHUB_OUTPUT"
           ls -la "$N"
+      # the official build: one APK per processor, signed with the official
+      # key (a preview with the test key until that key is in the
+      # repository's secrets), and version-android-<abi>.json signed with
+      # the same update key as the Windows program's version.json
+      - name: Official build
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          EZOO_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          EZOO_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          EZOO_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/official.keystore"
+            export EZOO_RELEASE_KEYSTORE="$RUNNER_TEMP/official.keystore"
+            KIND=official
+          else
+            echo "::notice::ANDROID_KEYSTORE_B64 is not set: the official build is a preview signed with the test key"
+            KIND=preview
+          fi
+          EZOO_SPLIT=1 gradle -p android assembleRelease --stacktrace
+          rm -f "$RUNNER_TEMP/official.keystore"
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p android-release
+          OUT=android/app/build/outputs/apk/release
+          cp "$OUT/app-arm64-v8a-release.apk" android-release/EzooDownload-Android-arm64.apk
+          cp "$OUT/app-armeabi-v7a-release.apk" android-release/EzooDownload-Android-arm32.apk
+          cp "$OUT/app-universal-release.apk" android-release/EzooDownload-Android.apk
+          for abi in arm64 arm32; do
+            F="EzooDownload-Android-$abi.apk"
+            H=$(sha256sum "android-release/$F" | cut -d' ' -f1)
+            SIG=""
+            if [ -n "$UPDATE_SIGNING_KEY" ]; then
+              SIG=$(cargo run --quiet --release -p swiftget-engine --example sign_update -- "$V" "$H")
+              [ ${#SIG} -eq 128 ] || { echo "could not sign version-android-$abi.json"; exit 1; }
+            fi
+            printf '{\n  "version": "%s",\n  "url": "https://github.com/%s/releases/download/v%s/%s",\n  "sha256": "%s",\n  "sig": "%s"\n}\n' \
+              "$V" "${{ github.repository }}" "$V" "$F" "$H" "$SIG" > "android-release/version-android-$abi.json"
+          done
+          echo "$KIND" > android-release/KIND.txt
+          ls -la android-release; cat android-release/version-android-arm64.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: EzooDownload-android-release
+          path: android-release/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: EzooDownload-android-test

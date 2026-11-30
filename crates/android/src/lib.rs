@@ -536,3 +536,99 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_folderFor<'l>(
     let dir = s.dir_for(&s.category_of(&name, ""));
     jtext(&mut env, &dir.to_string_lossy())
 }
+
+// ------------------------------------------------------------ updates
+// The app updates itself like the Windows program: version-android-<abi>.json
+// of the latest release (signed with the same key as version.json), then
+// the APK of this phone's processor, checked by its SHA-256.
+
+static UPDATE_DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UPDATE_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A newer version for this phone ("arm64" / "arm32"): JSON {version, url,
+/// sha256, sig}, {} when there is none, {error} when it can't be known.
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateCheck<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    abi: JString<'l>,
+) -> jstring {
+    use swiftget_engine::selfupdate;
+    let Some(m) = mgr() else { return jtext(&mut env, r#"{"error":"the engine is not running"}"#) };
+    let abi = text(&mut env, &abi).unwrap_or_else(|| "arm64".into());
+    let url = format!("https://github.com/{}/releases/latest/download/version-android-{abi}.json", selfupdate::REPO);
+    let client = m.client();
+    let r: anyhow::Result<Option<selfupdate::Release>> = m.runtime().block_on(async {
+        let resp = client
+            .get(&url)
+            .header(swiftget_engine::reqwest::header::CACHE_CONTROL, "no-cache")
+            .timeout(std::time::Duration::from_secs(30))
+            .send()
+            .await?;
+        // no Android version in the latest release yet
+        if resp.status() == swiftget_engine::reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let text = resp.error_for_status()?.text().await?;
+        let r: selfupdate::Release = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        if !selfupdate::is_newer(&r.version, env!("CARGO_PKG_VERSION")) {
+            return Ok(None);
+        }
+        Ok(Some(selfupdate::parse_signed(&text)?))
+    });
+    let out = match r {
+        Ok(Some(r)) => json!({ "version": r.version, "url": r.url, "sha256": r.sha256, "sig": r.sig }),
+        Ok(None) => json!({}),
+        Err(e) => json!({ "error": format!("{e:#}") }),
+    };
+    jtext(&mut env, &out.to_string())
+}
+
+/// Download the APK of `release` (updateCheck's JSON, checked again) into
+/// `dir`: its path, or "!" + why not. Slow: off the main thread.
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateDownload<'l>(
+    mut env: JNIEnv<'l>,
+    _this: JObject<'l>,
+    release: JString<'l>,
+    dir: JString<'l>,
+) -> jstring {
+    use std::sync::atomic::Ordering;
+    use swiftget_engine::selfupdate;
+    let Some(m) = mgr() else { return jtext(&mut env, "!the engine is not running") };
+    let (Some(rel), Some(dir)) = (text(&mut env, &release), text(&mut env, &dir)) else {
+        return jtext(&mut env, "!nothing to download");
+    };
+    let r = match selfupdate::parse_signed(&rel) {
+        Ok(r) => r,
+        Err(e) => return jtext(&mut env, &format!("!{e:#}")),
+    };
+    // only addresses of our own repository
+    if !r.url.starts_with(&format!("https://github.com/{}/", selfupdate::REPO)) {
+        return jtext(&mut env, "!the update is not on Ezoo Download's own page");
+    }
+    UPDATE_DONE.store(0, Ordering::Relaxed);
+    UPDATE_TOTAL.store(0, Ordering::Relaxed);
+    let client = m.client();
+    let progress = |done: u64, total: Option<u64>| {
+        UPDATE_DONE.store(done, Ordering::Relaxed);
+        UPDATE_TOTAL.store(total.unwrap_or(0), Ordering::Relaxed);
+    };
+    let res = m.runtime().block_on(selfupdate::download_with_progress(&client, &r, std::path::Path::new(&dir), &progress));
+    match res {
+        Ok(p) => jtext(&mut env, &p.to_string_lossy()),
+        Err(e) => jtext(&mut env, &format!("!{e:#}")),
+    }
+}
+
+/// How far the update's download is (0..1000; -1 when its size is unknown).
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateProgress(_env: JNIEnv, _this: JObject) -> jint {
+    use std::sync::atomic::Ordering;
+    let (d, t) = (UPDATE_DONE.load(Ordering::Relaxed), UPDATE_TOTAL.load(Ordering::Relaxed));
+    if t == 0 {
+        -1
+    } else {
+        (d.saturating_mul(1000) / t).min(1000) as jint
+    }
+}
