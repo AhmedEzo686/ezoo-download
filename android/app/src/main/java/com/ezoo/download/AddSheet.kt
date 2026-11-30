@@ -84,6 +84,13 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
     // folder) or a video page (its qualities, from yt-dlp)
     LaunchedEffect(link) {
         val url = link.trim()
+        // a torrent file of the phone: its name; the engine reads the rest
+        if (Torrents.isFile(url)) {
+            val n = java.io.File(url).name.removeSuffix(".torrent").removeSuffix(".TORRENT")
+            if (!nameEdited) name = ""
+            found = Found.File(n, null, "General")
+            return@LaunchedEffect
+        }
         if (!Files.isLink(url)) {
             found = if (url.isEmpty()) Found.Empty else Found.Problem(L.t("not_link"))
             return@LaunchedEffect
@@ -143,6 +150,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
         val pickedMedia = picked?.takeIf { it.startsWith("media:") }?.removePrefix("media:")?.toIntOrNull()?.let { first.media.getOrNull(it) }
         val id = when {
             pickedMedia != null -> Engine.add(pickedMedia.url, null, pickedMedia.referer, first.cookies, first.userAgent, connections, folder, start)
+            Torrents.isFile(url) -> Engine.add(url, name.trim().ifEmpty { null }, null, null, null, connections, folder, start)
             !Files.isLink(url) -> 0L
             f is Found.Video -> {
                 val key = picked ?: return
@@ -181,7 +189,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
         ) {
             Text(if (first.dialog) L.t("dl_details") else L.t("new_dl"), fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Ui.Ink)
 
-            Label(if (fromClipboard) L.t("link_clip") else L.t("link"))
+            Label(if (Torrents.isFile(link.trim())) L.t("torrent_file") else if (fromClipboard) L.t("link_clip") else L.t("link"))
             // a link shared from another app (or the browser): as it came
             Field(link, { link = it; fromClipboard = false }, placeholder = "https://…", readOnly = first.locked, trailing = {
                 if (!first.locked) Text(
@@ -194,6 +202,16 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                     }.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             })
+
+            if (!first.locked) {
+                Text(
+                    L.t("pick_torrent"),
+                    color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).background(Ui.Chip)
+                        .clickable { Torrents.pick(ctx) { link = it; fromClipboard = false } }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                )
+            }
 
             when (val f = found) {
                 Found.Empty -> {}

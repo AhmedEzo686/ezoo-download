@@ -90,8 +90,22 @@ class MainActivity : ComponentActivity() {
         folderDone?.invoke(uri)
         folderDone = null
     }
+    private var torrentDone: ((android.net.Uri?) -> Unit)? = null
+    private val pickTorrent = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        torrentDone?.invoke(uri)
+        torrentDone = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Torrents.launch = { done ->
+            torrentDone = done
+            try {
+                // some files apps give torrent files no type of their own
+                pickTorrent.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+            } catch (_: Exception) {
+                torrentDone = null
+            }
+        }
         Folders.launch = { done ->
             folderDone = done
             try {
@@ -135,10 +149,17 @@ class MainActivity : ComponentActivity() {
         linkOf(intent)?.let { shared = it }
     }
 
-    private fun linkOf(i: Intent?): String? = when (i?.action) {
-        Intent.ACTION_SEND -> Files.findLink(i.getStringExtra(Intent.EXTRA_TEXT))
-        Intent.ACTION_VIEW -> i.dataString
-        else -> null
+    private fun linkOf(i: Intent?): String? {
+        val data = i?.data
+        @Suppress("DEPRECATION")
+        val stream = i?.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
+        return when (i?.action) {
+            // a torrent file shared from another app
+            Intent.ACTION_SEND -> if (stream != null) Torrents.copy(this, stream) else Files.findLink(i.getStringExtra(Intent.EXTRA_TEXT))
+            // a torrent file opened with the app, or a link
+            Intent.ACTION_VIEW -> if (data != null && (data.scheme == "content" || data.scheme == "file")) Torrents.copy(this, data) else i.dataString
+            else -> null
+        }
     }
 
     private fun askWhatIsNeeded() {
