@@ -75,7 +75,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
 
     Column(Modifier.fillMaxSize()) {
         // the address bar: the page's protection, its address, the menu
-        Column(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding()) {
+        Column(Modifier.fillMaxWidth().background(Ui.Card).statusBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -86,7 +86,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (off) Ui.Soft else Color(0xFFE8F8EE))
+                            .background(if (off) Ui.Soft else Ui.ShieldBg)
                             .clickable { shieldMenu = true }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -96,7 +96,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                             color = if (off) Ui.Muted else Ui.Green, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
                         )
                     }
-                    DropdownMenu(expanded = shieldMenu, onDismissRequest = { shieldMenu = false }, containerColor = Color.White) {
+                    DropdownMenu(expanded = shieldMenu, onDismissRequest = { shieldMenu = false }, containerColor = Ui.Card) {
                         Text(
                             when {
                                 !Shield.ready -> L.t("lists_preparing")
@@ -154,7 +154,7 @@ fun BrowserScreen(b: Browser, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                 }
                 Box {
                     SquareButton({ menu = true }) { Text("☰", fontSize = 18.sp, color = Ui.Ink) }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color.White) {
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ui.Card) {
                         if (b.canBack) DropdownMenuItem(text = { Text(L.t("back")) }, onClick = { menu = false; b.back() })
                         if (b.canForward) DropdownMenuItem(text = { Text(L.t("forward")) }, onClick = { menu = false; b.forward() })
                         if (b.url.isNotEmpty()) {
@@ -274,7 +274,7 @@ private fun Stat(n: String, label: String, modifier: Modifier = Modifier) {
         modifier
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -360,7 +360,7 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable androidx.co
             .fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .then(modifier)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

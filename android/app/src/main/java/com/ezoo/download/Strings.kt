@@ -184,5 +184,10 @@ internal val TEXTS: Map<String, Array<String>> = mapOf(
     "photo_post" to arrayOf("Photo post found · choose what to download", "عُثر على منشور صور · اختر ما تريد تحميله", "Publication photo trouvée · choisissez quoi télécharger", "Publicación de fotos encontrada · elige qué descargar", "Fotobeitrag gefunden · wähle, was du laden willst", "Post de fotos encontrado · escolha o que baixar", "Fotoğraf gönderisi bulundu · ne indireceğinizi seçin", "Найден пост с фото · выберите, что скачать"),
     "photos_all" to arrayOf("All photos ({0})", "كل الصور ({0})", "Toutes les photos ({0})", "Todas las fotos ({0})", "Alle Fotos ({0})", "Todas as fotos ({0})", "Tüm fotoğraflar ({0})", "Все фото ({0})"),
     "music_only" to arrayOf("Its music only", "الموسيقى فقط", "Sa musique seule", "Solo su música", "Nur die Musik", "Somente a música", "Yalnızca müziği", "Только музыка"),
+    "appearance" to arrayOf("Appearance", "المظهر", "Apparence", "Apariencia", "Darstellung", "Aparência", "Görünüm", "Оформление"),
+    "theme_system" to arrayOf("Like the phone", "حسب الهاتف", "Comme le téléphone", "Como el teléfono", "Wie das Telefon", "Como o celular", "Telefona göre", "Как в телефоне"),
+    "theme_light" to arrayOf("Light", "فاتح", "Clair", "Claro", "Hell", "Claro", "Açık", "Светлая"),
+    "theme_dark" to arrayOf("Dark", "داكن", "Sombre", "Oscuro", "Dunkel", "Escuro", "Koyu", "Тёмная"),
+    "accent" to arrayOf("Main color", "اللون الأساسي", "Couleur principale", "Color principal", "Hauptfarbe", "Cor principal", "Ana renk", "Основной цвет"),
     "share_with" to arrayOf("Share with", "مشاركة عبر", "Partager avec", "Compartir con", "Teilen mit", "Compartilhar com", "Şununla paylaş", "Поделиться через"),
 )

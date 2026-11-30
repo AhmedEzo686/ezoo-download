@@ -77,7 +77,7 @@ fun AboutScreen(onBack: () -> Unit) {
                     .fillMaxWidth()
                     .shadow(1.dp, RoundedCornerShape(18.dp))
                     .clip(RoundedCornerShape(18.dp))
-                    .background(Color.White)
+                    .background(Ui.Card)
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),

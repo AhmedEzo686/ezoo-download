@@ -16,6 +16,7 @@ class EzooApp : Application() {
         super.onCreate()
         // the app's language (the phone's, or the one picked in the settings)
         L.init(this)
+        Ui.init(this)
         Support.init(this)
         channels()
         // Python for yt-dlp (video pages); it starts in a moment, here once

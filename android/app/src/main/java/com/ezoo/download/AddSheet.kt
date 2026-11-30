@@ -114,6 +114,8 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             found = r.fold(
                 onSuccess = { p ->
                     picked = p.qualities.firstOrNull()?.key
+                    // the name: the video's title, which the user may change
+                    if (!nameEdited) name = p.title.replace(Regex("""\s+"""), " ").trim().take(80)
                     Found.Video(p)
                 },
                 onFailure = {
@@ -149,13 +151,17 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
         val same = url == first.link.trim()
         val pickedMedia = picked?.takeIf { it.startsWith("media:") }?.removePrefix("media:")?.toIntOrNull()?.let { first.media.getOrNull(it) }
         val id = when {
-            pickedMedia != null -> Engine.add(pickedMedia.url, null, pickedMedia.referer, first.cookies, first.userAgent, connections, folder, start)
+            pickedMedia != null -> {
+                // the name the user wrote, with the file's kind when it has none
+                val n = name.trim().ifEmpty { null }?.let { if (it.contains('.')) it else "$it.${if (pickedMedia.kind in setOf("m3u8", "mpd")) "mp4" else pickedMedia.kind}" }
+                Engine.add(pickedMedia.url, n, pickedMedia.referer, first.cookies, first.userAgent, connections, folder, start)
+            }
             Torrents.isFile(url) -> Engine.add(url, name.trim().ifEmpty { null }, null, null, null, connections, folder, start)
             !Files.isLink(url) -> 0L
             // a photo post: each picture (and its music) is a download
             f is Found.Video && f.page.photos.isNotEmpty() -> {
                 val key = picked ?: return
-                val title = f.page.title.replace(Regex("""\s+"""), " ").take(60).trim().ifEmpty { "photos" }
+                val title = name.ifBlank { f.page.title }.replace(Regex("""\s+"""), " ").take(60).trim().ifEmpty { "photos" }
                 val ref = "https://www.tiktok.com/"
                 if (key == "music" && f.page.music != null) {
                     Engine.add(f.page.music, "$title.mp3", ref, null, null, connections, folder, start)
@@ -172,7 +178,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             }
             f is Found.Video -> {
                 val key = picked ?: return
-                Engine.addVideo(f.page.page, key, null, folder, start)
+                Engine.addVideo(f.page.page, key, name.trim().ifEmpty { null }, folder, start)
             }
             f is Found.LookingVideo || f is Found.Checking -> return
             else -> {
@@ -249,7 +255,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                             Label(L.t("connections"))
                             Box {
                                 Box_("$connections ▾", Modifier.clickable { connMenu = true })
-                                DropdownMenu(expanded = connMenu, onDismissRequest = { connMenu = false }, containerColor = Color.White) {
+                                DropdownMenu(expanded = connMenu, onDismissRequest = { connMenu = false }, containerColor = Ui.Card) {
                                     CONNECTIONS.forEach { n ->
                                         DropdownMenuItem(text = { Text("$n") }, onClick = { connections = n; connMenu = false })
                                     }
@@ -272,7 +278,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                             .padding(top = 6.dp)
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (on) Ui.Violet.copy(alpha = 0.07f) else Color.White)
+                            .background(if (on) Ui.Violet.copy(alpha = 0.07f) else Ui.Card)
                             .border(if (on) 2.dp else 1.dp, if (on) Ui.Violet else Ui.Line, RoundedCornerShape(14.dp))
                             .clickable { picked = key }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -299,6 +305,9 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             val mediaPick = picked?.takeIf { it.startsWith("media:") }?.removePrefix("media:")?.toIntOrNull()?.let { first.media.getOrNull(it) }
             if (f2 is Found.Video || mediaPick != null) {
                 val ext = mediaPick?.kind ?: (f2 as? Found.Video)?.page?.qualities?.firstOrNull { it.key == picked }?.ext ?: "mp4"
+                // the file's name (the extension is added by itself)
+                Label(L.t("file_name"))
+                Field(name, { name = it; nameEdited = true }, placeholder = L.t("from_server"), ltr = false)
                 Label(L.t("save_to_tap"))
                 FolderBox(folder ?: Engine.folderFor("video.$ext")) { Folders.pick(ctx) { folder = it } }
             }
@@ -311,7 +320,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                         .weight(2f)
                         .height(50.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (ready) Ui.Gradient else androidx.compose.ui.graphics.SolidColor(Color(0xFFB9B3E8)))
+                        .background(if (ready) Ui.Gradient else androidx.compose.ui.graphics.SolidColor(Ui.Disabled))
                         .clickable(enabled = ready) { add(true) },
                     contentAlignment = Alignment.Center,
                 ) { Text(L.t("start_dl"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
@@ -337,17 +346,17 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                     .fillMaxWidth()
                     .heightIn(max = 640.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White),
+                    .background(Ui.Card),
             ) { body() }
         }
     } else {
         ModalBottomSheet(
             onDismissRequest = onClose,
             sheetState = state,
-            containerColor = Color.White,
+            containerColor = Ui.Card,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             dragHandle = {
-                Box(Modifier.padding(top = 14.dp, bottom = 6.dp).size(46.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFD5D8EA)))
+                Box(Modifier.padding(top = 14.dp, bottom = 6.dp).size(46.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(Ui.Handle))
             },
         ) { body() }
     }
@@ -430,7 +439,7 @@ private fun VideoChoices(page: VideoPage, picked: String?, onPick: (String) -> U
                     .padding(top = 8.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (on) Ui.Violet.copy(alpha = 0.07f) else Color.White)
+                    .background(if (on) Ui.Violet.copy(alpha = 0.07f) else Ui.Card)
                     .border(if (on) 2.dp else 1.dp, if (on) Ui.Violet else Ui.Line, RoundedCornerShape(14.dp))
                     .clickable { onPick(q.key) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),

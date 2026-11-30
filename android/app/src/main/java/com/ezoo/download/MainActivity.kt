@@ -114,9 +114,15 @@ class MainActivity : ComponentActivity() {
                 folderDone = null
             }
         }
+        // the look: light or dark (the settings, or the phone's)
+        Ui.systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        themedDark = Ui.dark
+        if (themedDark) setTheme(R.style.Theme_Ezoo_Dark)
+        val bar = if (themedDark) 0xFF1A1D33.toInt() else android.graphics.Color.WHITE
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE),
-            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.WHITE),
+            statusBarStyle = if (themedDark) SystemBarStyle.dark(bar) else SystemBarStyle.light(bar, bar),
+            navigationBarStyle = if (themedDark) SystemBarStyle.dark(bar) else SystemBarStyle.light(bar, bar),
         )
         super.onCreate(savedInstanceState)
         askWhatIsNeeded()
@@ -139,6 +145,10 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** The look the activity was made with (a change makes it again: the
+         *  browser's pages follow the look only then). */
+        var themedDark = false
+
         /** The app is on the screen (the updater may show Android's question). */
         @Volatile
         var visible = false
@@ -207,6 +217,8 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     val activity = LocalContext.current as ComponentActivity
     val browser = remember { Browser(activity) { adding = it } }
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
+    // light <-> dark: the activity is made again in the new look
+    LaunchedEffect(Ui.dark) { if (Ui.dark != MainActivity.themedDark) activity.recreate() }
     // updates: looked for by themselves (they can't be turned off)
     LaunchedEffect(Unit) { Updater.startAuto(ctx) }
     LaunchedEffect(page) { if (page == Page.Browser) browser.resume() else browser.pause() }
@@ -295,7 +307,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
 
 @Composable
 private fun BottomBar(page: Page, onPick: (Page) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White)) {
+    Column(Modifier.fillMaxWidth().background(Ui.Card)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ui.Line))
         Row(
             Modifier.fillMaxWidth().navigationBarsPadding().height(72.dp),
@@ -319,7 +331,7 @@ private fun BottomBar(page: Page, onPick: (Page) -> Unit) {
 
 @Composable
 fun TopBar(title: String, actions: @Composable () -> Unit = {}) {
-    Column(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(Ui.Card).statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -356,7 +368,7 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
             SquareButton({ searching = !searching; if (!searching) query = "" }) { Text("🔍", fontSize = 18.sp) }
             Box {
                 SquareButton({ menu = true }) { Text("⚙️", fontSize = 18.sp) }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color.White) {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ui.Card) {
                     DropdownMenuItem(text = { Text(L.t("resume_all")) }, onClick = {
                         menu = false
                         Engine.startAll()
@@ -478,11 +490,12 @@ private fun DownloadRow(d: Download) {
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .combinedClickable(onClick = { if (d.completed) open() else { menu = true } }, onLongClick = { menu = true }),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val (emoji, bg) = kindIcon(d.category, d.torrent)
+            val (emoji, bg0) = kindIcon(d.category, d.torrent)
+            val bg = Ui.tint(bg0)
             Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(bg), contentAlignment = Alignment.Center) {
                 Text(emoji, fontSize = 22.sp)
             }
@@ -525,7 +538,7 @@ private fun DownloadRow(d: Download) {
                 }
             }
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Color.White) {
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Ui.Card) {
             if (d.completed) DropdownMenuItem(text = { Text(L.t("open")) }, onClick = { menu = false; open() })
             if (d.running || d.queued) DropdownMenuItem(text = { Text(L.t("pause")) }, onClick = { menu = false; Engine.pause(d.id) })
             if (d.paused) DropdownMenuItem(text = { Text(L.t("resume")) }, onClick = { menu = false; resume() })
@@ -634,6 +647,7 @@ private fun SettingsScreen(onShield: () -> Unit, onAbout: () -> Unit) {
                 SettingCard("🛡", L.t("adblock_browser"), L.t("adblock_browser_sub", "%,d".format(Shield.adsBlocked)))
             }
             LanguageCard()
+            AppearanceCard()
             Box(Modifier.clickable { Folders.pick(ctx) { save(dir = it) } }) {
                 SettingCard("📁", L.t("save_folder_tap"), Folders.show(st.optString("dir")))
             }
@@ -712,6 +726,59 @@ private fun UpdateCard() {
 }
 
 @Composable
+private fun AppearanceCard() {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(1.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(Ui.Card)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Ui.Soft), contentAlignment = Alignment.Center) {
+                Text("🎨", fontSize = 22.sp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(L.t("appearance"), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("theme_system", "theme_light", "theme_dark").forEachIndexed { i, key ->
+                val on = Ui.mode == i
+                Text(
+                    L.t(key),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (on) Ui.Violet else Ui.Chip)
+                        .clickable { Ui.setMode(i) }
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                    color = if (on) Color.White else Ui.Label,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(L.t("accent"), color = Ui.Label, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Ui.ACCENTS.forEachIndexed { i, (a, b) ->
+                val on = Ui.accent == i
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(a), Color(b))))
+                        .clickable { Ui.setAccent(i) },
+                    contentAlignment = Alignment.Center,
+                ) { if (on) Text("✓", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LanguageCard() {
     val ctx = LocalContext.current
     Column(
@@ -719,7 +786,7 @@ private fun LanguageCard() {
             .fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -756,7 +823,7 @@ private fun OptionCard(icon: String, title: String, sub: String, end: @Composabl
             .fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -779,7 +846,7 @@ private fun Choices(icon: String, title: String, values: List<Int>, now: Int, la
             .fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -816,7 +883,7 @@ private fun SettingCard(icon: String, title: String, sub: String) {
             .fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
-            .background(Color.White)
+            .background(Ui.Card)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
