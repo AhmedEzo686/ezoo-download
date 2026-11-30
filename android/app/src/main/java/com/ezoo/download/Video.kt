@@ -10,7 +10,15 @@ import java.io.File
 /** One quality of a video page. */
 data class Quality(val key: String, val label: String, val sub: String, val ext: String, val size: Long, val audio: Boolean)
 
-data class VideoPage(val page: String, val title: String, val site: String, val qualities: List<Quality>)
+data class VideoPage(
+    val page: String,
+    val title: String,
+    val site: String,
+    val qualities: List<Quality>,
+    /** A photo post (pictures with music): its pictures and music. */
+    val photos: List<String> = emptyList(),
+    val music: String? = null,
+)
 
 /** Video pages: yt-dlp (Python, inside the app) finds the video, the engine its qualities. */
 object Video {
@@ -34,6 +42,7 @@ object Video {
     /** The qualities of a page. Slow (seconds): never on the main thread. */
     fun look(ctx: Context, page: String): Result<VideoPage> = try {
         val cache = File(ctx.cacheDir, "yt-dlp").apply { mkdirs() }
+        photoPost(page, cache)?.let { return Result.success(it) }
         val json = Python.getInstance().getModule("ezoo_video").callAttr("info", page, cache.absolutePath).toString()
         val o = JSONObject(Engine.videoOptions(page, json))
         if (o.has("error")) {
@@ -55,6 +64,27 @@ object Video {
         Result.failure(Exception(msg.ifEmpty { "the video was not found on this page" }))
     } catch (e: Exception) {
         Result.failure(e)
+    }
+
+    /** A TikTok photo post (yt-dlp has no reader for them), else null. */
+    private fun photoPost(page: String, cache: File): VideoPage? {
+        val host = try { java.net.URI(page.trim()).host?.lowercase() ?: "" } catch (_: Exception) { "" }
+        if (!(host == "tiktok.com" || host.endsWith(".tiktok.com"))) return null
+        val json = try {
+            Python.getInstance().getModule("ezoo_video").callAttr("photos", page, cache.absolutePath).toString()
+        } catch (_: Exception) {
+            return null
+        }
+        if (json.isBlank()) return null
+        val o = JSONObject(json)
+        val a = o.getJSONArray("images")
+        val pics = List(a.length()) { a.getString(it) }
+        val music = o.optString("music").ifBlank { null }
+        val qualities = buildList {
+            add(Quality("photos", L.t("photos_all", pics.size), "", "jpg", 0, false))
+            if (music != null) add(Quality("music", L.t("music_only"), "", "mp3", 0, true))
+        }
+        return VideoPage(o.optString("page", page), o.optString("title"), "TikTok", qualities, pics, music)
     }
 
     fun ytdlpVersion(): String = try {

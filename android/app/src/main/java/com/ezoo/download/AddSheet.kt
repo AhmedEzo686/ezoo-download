@@ -152,6 +152,24 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             pickedMedia != null -> Engine.add(pickedMedia.url, null, pickedMedia.referer, first.cookies, first.userAgent, connections, folder, start)
             Torrents.isFile(url) -> Engine.add(url, name.trim().ifEmpty { null }, null, null, null, connections, folder, start)
             !Files.isLink(url) -> 0L
+            // a photo post: each picture (and its music) is a download
+            f is Found.Video && f.page.photos.isNotEmpty() -> {
+                val key = picked ?: return
+                val title = f.page.title.replace(Regex("""\s+"""), " ").take(60).trim().ifEmpty { "photos" }
+                val ref = "https://www.tiktok.com/"
+                if (key == "music" && f.page.music != null) {
+                    Engine.add(f.page.music, "$title.mp3", ref, null, null, connections, folder, start)
+                } else {
+                    var last = 0L
+                    f.page.photos.forEachIndexed { i, u ->
+                        val path = u.substringBefore('?').lowercase()
+                        val ext = listOf("webp", "png", "jpeg", "jpg").firstOrNull { path.endsWith(".$it") || path.contains(".$it~") } ?: "jpg"
+                        val id = Engine.add(u, "${title}_${i + 1}.$ext", ref, null, null, connections, folder, start)
+                        if (id != 0L) last = id
+                    }
+                    last
+                }
+            }
             f is Found.Video -> {
                 val key = picked ?: return
                 Engine.addVideo(f.page.page, key, null, folder, start)
@@ -401,7 +419,7 @@ private fun VideoChoices(page: VideoPage, picked: String?, onPick: (String) -> U
                 fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Ui.Ink, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = TextDirection.Content),
             )
-            Text(L.t("found_video"), color = Ui.Muted, fontSize = 13.sp)
+            Text(if (page.photos.isNotEmpty()) L.t("photo_post") else L.t("found_video"), color = Ui.Muted, fontSize = 13.sp)
         }
     }
     Column(Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState())) {
