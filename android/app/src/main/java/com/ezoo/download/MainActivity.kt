@@ -288,6 +288,8 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
         }
     }
 
+    SupportDialog()
+
     adding?.let { a -> AddSheet(first = a, onClose = { adding = null }) }
 }
 

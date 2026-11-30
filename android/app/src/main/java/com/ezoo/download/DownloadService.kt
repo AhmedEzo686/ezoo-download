@@ -86,6 +86,7 @@ class DownloadService : Service() {
         val done = Engine.takeCompleted().toHashSet()
         for (d in all) {
             if (d.id in done && d.completed) {
+                Support.countDownload()
                 MediaScannerConnection.scanFile(this, arrayOf(d.path), null, null)
                 notify(ID_DONE_BASE + d.id.toInt(), doneNotification(d, true))
             }
