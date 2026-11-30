@@ -203,6 +203,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     var list by remember { mutableStateOf(emptyList<Download>()) }
     var adding by remember { mutableStateOf<Adding?>(null) }
     var shield by remember { mutableStateOf(false) }
+    var about by remember { mutableStateOf(false) }
     val activity = LocalContext.current as ComponentActivity
     val browser = remember { Browser(activity) { adding = it } }
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
@@ -229,7 +230,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
             Toast.makeText(ctx, L.t("engine_error", err), Toast.LENGTH_LONG).show()
         }
     }
-    BackHandler(enabled = page != Page.Downloads && !shield) { page = Page.Downloads }
+    BackHandler(enabled = page != Page.Downloads && !shield && !about) { page = Page.Downloads }
     BackHandler(enabled = browser.fullscreen != null) { browser.exitFullscreen() }
 
     Box(Modifier.fillMaxSize()) {
@@ -238,12 +239,13 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
         Box(Modifier.weight(1f)) {
             when {
                 shield -> ShieldSettings(onBack = { shield = false })
+                about -> AboutScreen(onBack = { about = false })
                 page == Page.Downloads -> DownloadsScreen(list, torrentsOnly = false, onSettings = { page = Page.Settings })
                 page == Page.Torrent -> DownloadsScreen(list, torrentsOnly = true, onSettings = { page = Page.Settings })
                 page == Page.Browser -> BrowserScreen(browser, onShieldSettings = { shield = true }, onAdd = { adding = it })
-                else -> SettingsScreen(onShield = { shield = true })
+                else -> SettingsScreen(onShield = { shield = true }, onAbout = { about = true })
             }
-            if (!shield && (page == Page.Downloads || page == Page.Torrent)) {
+            if (!shield && !about && (page == Page.Downloads || page == Page.Torrent)) {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -257,7 +259,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
                 ) { Text("+", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold) }
             }
         }
-        if (browser.fullscreen == null) BottomBar(page) { shield = false; page = it }
+        if (browser.fullscreen == null) BottomBar(page) { shield = false; about = false; page = it }
     }
 
     // a video of the page in full screen (its own player)
@@ -606,7 +608,7 @@ fun Field(
 }
 
 @Composable
-private fun SettingsScreen(onShield: () -> Unit) {
+private fun SettingsScreen(onShield: () -> Unit, onAbout: () -> Unit) {
     val ctx = LocalContext.current
     var ytdlp by remember { mutableStateOf("…") }
     LaunchedEffect(Unit) {
@@ -652,7 +654,9 @@ private fun SettingsScreen(onShield: () -> Unit) {
             Choices("⬇️", L.t("at_once"), listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) L.t("no_limit") else "$it" }) { save(max = it) }
             UpdateCard()
             SettingCard("🎬", L.t("videos"), "yt-dlp $ytdlp")
-            SettingCard("ℹ️", "Ezoo Download", L.t("version", version))
+            Box(Modifier.clickable(onClick = onAbout)) {
+                SettingCard("ℹ️", L.t("about"), L.t("about_sub") + if (L.rtl) " ‹" else " ›")
+            }
             Spacer(Modifier.height(90.dp))
         }
     }

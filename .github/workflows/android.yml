@@ -99,7 +99,10 @@ jobs:
       # key (a preview with the test key until that key is in the
       # repository's secrets), and version-android-<abi>.json signed with
       # the same update key as the Windows program's version.json
+      # only for a release ("[release]" in the commit) or when started by
+      # hand: the test APK above is what a test needs
       - name: Official build
+        if: contains(github.event.head_commit.message, '[release]') || github.event_name == 'workflow_dispatch'
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           EZOO_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -137,6 +140,7 @@ jobs:
           echo "$KIND" > android-release/KIND.txt
           ls -la android-release; cat android-release/version-android-arm64.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: contains(github.event.head_commit.message, '[release]') || github.event_name == 'workflow_dispatch'
         with:
           name: EzooDownload-android-release
           path: android-release/
