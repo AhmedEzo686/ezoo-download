@@ -87,6 +87,45 @@ object Video {
         return VideoPage(o.optString("page", page), o.optString("title"), "TikTok", qualities, pics, music)
     }
 
+    /** A playlist link of YouTube (a list, or a video in a list). */
+    fun isPlaylistUrl(url: String): Boolean {
+        val u = try { java.net.URI(url.trim()) } catch (_: Exception) { return false }
+        val host = u.host?.lowercase() ?: return false
+        if (!(host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com"))) return false
+        return u.path == "/playlist" || Regex("""(^|&)list=[\w-]+""").containsMatchIn(u.rawQuery ?: "")
+    }
+
+    /** The same link without its list (the one video). */
+    fun withoutList(url: String): String? {
+        val u = try { java.net.URI(url.trim()) } catch (_: Exception) { return null }
+        val q = (u.rawQuery ?: "").split('&').filter { it.isNotEmpty() && !it.startsWith("list=") && !it.startsWith("index=") }
+        val hasVideo = q.any { it.startsWith("v=") } || (u.host ?: "").endsWith("youtu.be")
+        if (!hasVideo || u.path == "/playlist") return null
+        return java.net.URI(u.scheme, u.rawAuthority, u.rawPath, null, null).toString() + if (q.isEmpty()) "" else "?" + q.joinToString("&")
+    }
+
+    /** The videos of a playlist (titles and lengths only: fast). */
+    fun playlist(ctx: Context, url: String): Result<PlaylistInfo> = try {
+        val cache = File(ctx.cacheDir, "yt-dlp").apply { mkdirs() }
+        val json = Python.getInstance().getModule("ezoo_video").callAttr("playlist", url, cache.absolutePath).toString()
+        if (json.isBlank()) {
+            Result.failure(Exception("not a playlist"))
+        } else {
+            val o = JSONObject(json)
+            val a = o.getJSONArray("entries")
+            val list = List(a.length()) { i ->
+                val e = a.getJSONObject(i)
+                PlEntry(i + 1, e.getString("url"), e.optString("title"), e.optLong("duration"))
+            }
+            Result.success(PlaylistInfo(o.optString("title"), list, withoutList(url)))
+        }
+    } catch (e: PyException) {
+        val msg = (e.message ?: "").substringAfterLast("ERROR: ").substringAfter("]: ").trim()
+        Result.failure(Exception(msg.ifEmpty { "the playlist could not be read" }))
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     fun ytdlpVersion(): String = try {
         Python.getInstance().getModule("ezoo_video").callAttr("version").toString()
     } catch (_: Exception) {

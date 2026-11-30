@@ -59,6 +59,8 @@ private sealed class Found {
     data object LookingVideo : Found()
     data class File(val name: String, val size: Long?, val category: String) : Found()
     data class Video(val page: VideoPage) : Found()
+    data object LookingPlaylist : Found()
+    data class Playlist(val info: PlaylistInfo) : Found()
     data class Problem(val text: String) : Found()
 }
 
@@ -66,7 +68,9 @@ private val CONNECTIONS = listOf(1, 2, 4, 8, 16, 32)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(first: Adding, onClose: () -> Unit) {
+fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> Unit = {}) {
+    // a playlist link: the whole list (true) or its one video
+    var whole by remember(first) { mutableStateOf(true) }
     val ctx = LocalContext.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var link by remember(first) { mutableStateOf(first.link) }
@@ -127,6 +131,17 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                     }
                 },
             )
+        }
+        // a playlist: its videos (titles only), then the next step
+        if (Video.isPlaylistUrl(url)) {
+            found = Found.LookingPlaylist
+            val r = withContext(Dispatchers.IO) { Video.playlist(ctx, url) }
+            val info = r.getOrNull()
+            if (info != null && info.entries.isNotEmpty()) {
+                whole = true
+                found = Found.Playlist(info)
+                return@LaunchedEffect
+            }
         }
         if (Video.isVideoSite(url) || (same && first.videoPage)) {
             asVideo()
@@ -241,6 +256,38 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
                 Found.Empty -> {}
                 Found.Checking -> Waiting(L.t("checking"))
                 Found.LookingVideo -> Waiting(L.t("looking_video"))
+                Found.LookingPlaylist -> Waiting(L.t("pl_looking"))
+                is Found.Playlist -> {
+                    val dur = f.info.entries.sumOf { it.duration }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .border(2.dp, Ui.Violet.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Ui.Gradient), contentAlignment = Alignment.Center) {
+                            Text("📃", fontSize = 22.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                f.info.title, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Ui.Ink, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, style = TextStyle(textDirection = TextDirection.Content),
+                            )
+                            Text(
+                                L.t("pl_found", f.info.entries.size) + if (dur > 0) " · " + Format.time(dur) else "",
+                                color = Ui.Muted, fontSize = 13.sp,
+                            )
+                        }
+                    }
+                    if (f.info.single != null) {
+                        PlOption(L.t("pl_whole"), L.t("pl_whole_sub"), whole) { whole = true }
+                        PlOption(L.t("pl_one"), "", !whole) { whole = false }
+                    }
+                }
                 is Found.Problem -> Text(f.text, color = Ui.Red, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
                 is Found.Video -> VideoChoices(f.page, picked) { picked = it }
                 is Found.File -> {
@@ -313,6 +360,34 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
+            val pl = found as? Found.Playlist
+            if (pl != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier
+                            .weight(2f)
+                            .height(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Ui.Gradient)
+                            .clickable {
+                                val one = pl.info.single
+                                if (whole || one == null) {
+                                    onPlaylist(pl.info)
+                                    onClose()
+                                } else {
+                                    // the one video: the usual way
+                                    link = one
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(L.t("next") + if (L.rtl) " ←" else " →", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                    Box(
+                        Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(14.dp)).background(Ui.Chip).clickable { onClose() },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(L.t("cancel"), color = Ui.Label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                }
+                return@Column
+            }
             val ready = found is Found.File || (found is Found.Video && picked != null) || picked?.startsWith("media:") == true
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
@@ -376,6 +451,30 @@ private fun FolderBox(path: String, onClick: () -> Unit) {
     ) {
         Text("📁 " + Folders.show(path), fontSize = 15.sp, color = Ui.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(L.t("change"), color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun PlOption(title: String, sub: String, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .padding(top = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (on) Ui.Violet.copy(alpha = 0.07f) else Ui.Card)
+            .border(if (on) 2.dp else 1.dp, if (on) Ui.Violet else Ui.Line, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(20.dp).clip(RoundedCornerShape(10.dp)).border(if (on) 6.dp else 2.dp, if (on) Ui.Violet else Ui.FieldLine, RoundedCornerShape(10.dp)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Ui.Ink)
+            if (sub.isNotEmpty()) Text(sub, fontSize = 12.sp, color = Ui.Muted)
+        }
     }
 }
 

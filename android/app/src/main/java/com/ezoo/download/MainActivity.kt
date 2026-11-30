@@ -214,6 +214,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     var adding by remember { mutableStateOf<Adding?>(null) }
     var shield by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
+    var playlist by remember { mutableStateOf<PlaylistInfo?>(null) }
     val activity = LocalContext.current as ComponentActivity
     val browser = remember { Browser(activity) { adding = it } }
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
@@ -302,7 +303,9 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
 
     SupportDialog()
 
-    adding?.let { a -> AddSheet(first = a, onClose = { adding = null }) }
+    adding?.let { a -> AddSheet(first = a, onClose = { adding = null }, onPlaylist = { playlist = it; page = Page.Downloads }) }
+    // a playlist's videos and quality (full screen)
+    playlist?.let { p -> PlaylistScreen(p, onClose = { playlist = null }) }
 }
 
 @Composable
@@ -403,7 +406,14 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
                 }
             }
         }
-        val shown = list.filter {
+        // playlists: one card each (their videos are inside, not in the list)
+        val grouped = Playlists.grouped()
+        val byId = list.associateBy { it.id }
+        val cards = if (torrentsOnly || tab == Tab.Done || tab == Tab.Torrent || query.isNotBlank()) emptyList()
+        else Playlists.groups.filter { g ->
+            tab != Tab.Running || g.preparing > 0 || g.ids.any { byId[it]?.let { d -> d.running || d.queued } == true }
+        }
+        val shown = list.filter { it.id !in grouped || tab == Tab.Done || query.isNotBlank() }.filter {
             val inTab = if (torrentsOnly) it.torrent else when (tab) {
                 Tab.All -> true
                 Tab.Running -> it.running || it.queued
@@ -413,7 +423,7 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
             }
             inTab && (query.isBlank() || it.name.contains(query.trim(), ignoreCase = true))
         }
-        if (shown.isEmpty()) {
+        if (shown.isEmpty() && cards.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
                     if (torrentsOnly) L.t("empty_torrent")
@@ -423,6 +433,7 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = 100.dp)) {
+                items(cards, key = { it.id }) { g -> PlaylistCard(g, byId) }
                 items(shown, key = { it.id }) { d -> DownloadRow(d) }
             }
         }

@@ -70,3 +70,35 @@ def photos(url, cache_dir):
         music = (data.get("music") or {}).get("playUrl") or ""
         title = (data.get("desc") or "").strip() or f"tiktok-{post}"
         return json.dumps({"title": title, "images": images, "music": music, "page": final})
+
+
+def playlist(url, cache_dir):
+    """A playlist: JSON {title, entries: [{url, title, duration}]}; "" when
+    the link is not one. Only the list is read (fast): each video's
+    qualities are read when it is downloaded."""
+    import yt_dlp
+
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": "in_playlist",
+        "noplaylist": False,
+        "playlistend": 500,
+        "socket_timeout": 20,
+        "cachedir": cache_dir or False,
+    }
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if not info or info.get("_type") not in ("playlist", "multi_video"):
+        return ""
+    entries = []
+    for e in info.get("entries") or []:
+        if not e:
+            continue
+        u = e.get("url") or e.get("webpage_url") or ""
+        if not u.startswith("http") and e.get("id"):
+            u = "https://www.youtube.com/watch?v=" + e["id"]
+        if not u:
+            continue
+        entries.append({"url": u, "title": e.get("title") or "", "duration": e.get("duration") or 0})
+    return json.dumps({"title": info.get("title") or "playlist", "entries": entries})
