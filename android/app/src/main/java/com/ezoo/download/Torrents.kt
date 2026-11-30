@@ -25,7 +25,10 @@ object Torrents {
 
     /** A torrent file the app may read: its own copy (the engine keeps one
      *  more of it), or null when it is not a torrent file. */
-    fun copy(ctx: Context, uri: Uri): String? = try {
+    fun copy(ctx: Context, uri: Uri): String? = read(ctx, uri)
+
+    private fun read(ctx: Context, uri: Uri): String? {
+        try {
         var name = "download.torrent"
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0)?.let { name = it }
@@ -39,9 +42,10 @@ object Torrents {
         val dir = File(ctx.cacheDir, "torrents").apply { mkdirs() }
         val f = File(dir, safe)
         f.writeBytes(bytes)
-        f.path
-    } catch (_: Exception) {
-        null
+        return f.path
+        } catch (_: Exception) {
+            return null
+        }
     }
 
     /** A path to a torrent file of the app (not a link). */
