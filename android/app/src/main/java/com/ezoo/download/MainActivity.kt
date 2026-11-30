@@ -154,6 +154,8 @@ data class Adding(
     val size: Long? = null,
     val dialog: Boolean = false,
     val videoPage: Boolean = false,
+    /** Shared from another app or the browser: the link is shown, not edited. */
+    val locked: Boolean = false,
     val media: List<Media> = emptyList(),
 )
 
@@ -178,7 +180,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     }
     LaunchedEffect(shared) {
         if (shared != null) {
-            adding = Adding(shared, false)
+            adding = Adding(shared, false, locked = true)
             page = Page.Downloads
             onSharedTaken()
         }
@@ -493,12 +495,6 @@ private fun DownloadRow(d: Download) {
                 menu = false
                 if (!FileActions.share(ctx, d.path)) Toast.makeText(ctx, L.t("file_missing"), Toast.LENGTH_SHORT).show()
             })
-            if (d.completed) DropdownMenuItem(text = { Text(L.t("open_folder")) }, onClick = {
-                menu = false
-                if (!FileActions.openFolder(ctx, d.path)) {
-                    Toast.makeText(ctx, L.t("no_folder_app", Folders.show(java.io.File(d.path).parent ?: d.path)), Toast.LENGTH_LONG).show()
-                }
-            })
             DropdownMenuItem(text = { Text(L.t("remove")) }, onClick = { menu = false; Engine.remove(d.id, false) })
             DropdownMenuItem(text = { Text(L.t("remove_file"), color = Ui.Red) }, onClick = { menu = false; Engine.remove(d.id, true) })
         }
@@ -538,13 +534,14 @@ fun Field(
     modifier: Modifier = Modifier,
     placeholder: String = "",
     ltr: Boolean = true,
+    readOnly: Boolean = false,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Ui.Field)
+            .background(if (readOnly) Ui.Soft else Ui.Field)
             .border(1.dp, Ui.FieldLine, RoundedCornerShape(12.dp))
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -555,8 +552,10 @@ fun Field(
                 value = value,
                 onValueChange = onChange,
                 singleLine = true,
+                readOnly = readOnly,
+                enabled = !readOnly,
                 textStyle = TextStyle(
-                    fontSize = 15.sp, color = Ui.Ink, fontFamily = Ui.Cairo,
+                    fontSize = 15.sp, color = if (readOnly) Ui.Muted else Ui.Ink, fontFamily = Ui.Cairo,
                     textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content,
                 ),
                 modifier = Modifier.fillMaxWidth(),

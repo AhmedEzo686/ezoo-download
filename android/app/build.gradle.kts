@@ -27,7 +27,24 @@ android {
         }
     }
 
+    // test builds: the same key every build (the CI keeps it), so each
+    // new test APK installs over the last one
+    val testKey = System.getenv("EZOO_TEST_KEYSTORE")?.let { file(it) }?.takeIf { it.isFile }
+    signingConfigs {
+        if (testKey != null) {
+            create("test") {
+                storeFile = testKey
+                storePassword = "android"
+                keyAlias = "ezoo-test"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (testKey != null) signingConfig = signingConfigs.getByName("test")
+        }
         release {
             isMinifyEnabled = false
         }

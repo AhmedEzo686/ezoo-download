@@ -451,6 +451,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                 fileName = name,
                 size = length.takeIf { it > 0 },
                 dialog = true,
+                locked = true,
             )
         )
     }
@@ -480,6 +481,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
         userAgent = web.settings.userAgentString,
         videoPage = true,
         media = media,
+        locked = true,
     )
 
     fun destroy() {

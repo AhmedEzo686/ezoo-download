@@ -182,8 +182,9 @@ fun AddSheet(first: Adding, onClose: () -> Unit) {
             Text(if (first.dialog) L.t("dl_details") else L.t("new_dl"), fontWeight = FontWeight.ExtraBold, fontSize = 21.sp, color = Ui.Ink)
 
             Label(if (fromClipboard) L.t("link_clip") else L.t("link"))
-            Field(link, { link = it; fromClipboard = false }, placeholder = "https://…", trailing = {
-                Text(
+            // a link shared from another app (or the browser): as it came
+            Field(link, { link = it; fromClipboard = false }, placeholder = "https://…", readOnly = first.locked, trailing = {
+                if (!first.locked) Text(
                     L.t("paste"),
                     color = Ui.Violet,
                     fontWeight = FontWeight.Bold,
