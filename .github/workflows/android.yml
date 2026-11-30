@@ -5,8 +5,13 @@ name: Build Ezoo Download for Android
 
 on:
   push:
-    branches: [android]
+    branches: [android, main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Add the official APK to this existing release (e.g. v1.0.13); empty: build only"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -14,6 +19,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     env:
       # the same ffmpeg sources as the Windows program (build.yml)
       FFMPEG_TAG: n8.0.3
@@ -147,3 +154,13 @@ jobs:
         with:
           name: EzooDownload-android-test
           path: ${{ steps.name.outputs.file }}
+      # added to an existing release (nothing of it is replaced: an upload
+      # of a file that is there already fails)
+      - name: Add to the release
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          test "$(cat android-release/KIND.txt)" = official || { echo "::error::not signed with the official key"; exit 1; }
+          gh release upload "$TAG" android-release/EzooDownload-Android.apk android-release/version-android.json --repo "${{ github.repository }}"
