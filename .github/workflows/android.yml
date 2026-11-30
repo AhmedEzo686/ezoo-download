@@ -138,6 +138,9 @@ jobs:
               "$V" "${{ github.repository }}" "$V" "$F" "$H" "$SIG" > "android-release/version-android-$abi.json"
           done
           echo "$KIND" > android-release/KIND.txt
+          # whose signature it carries (the certificate's public fingerprint)
+          echo "signature ($KIND):"
+          keytool -printcert -jarfile android-release/EzooDownload-Android-arm64.apk | grep -E "Owner:|SHA256:" | head -2
           ls -la android-release; cat android-release/version-android-arm64.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: contains(github.event.head_commit.message, '[release]') || github.event_name == 'workflow_dispatch'
