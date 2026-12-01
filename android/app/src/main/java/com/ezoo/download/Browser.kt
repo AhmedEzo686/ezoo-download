@@ -106,7 +106,9 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            loadWithOverviewMode = true
+            // as on a phone: the page at its own size (not shrunk to fit
+            // what sticks out); as on a computer: the whole page fits
+            loadWithOverviewMode = false
             useWideViewPort = true
             builtInZoomControls = true
             displayZoomControls = false
@@ -194,6 +196,7 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
         if (want == desktop && web.settings.userAgentString == (if (want) desktopAgent else phoneAgent)) return false
         desktop = want
         web.settings.userAgentString = if (want) desktopAgent else phoneAgent
+        web.settings.loadWithOverviewMode = want
         return true
     }
 
@@ -428,6 +431,35 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
             if (Shield.activeFor(pageHost) && (!docStart || startOrigin != originOf(url))) {
                 prepare(url)
                 view.evaluateJavascript(pageScript(url), null)
+            }
+        }
+
+        /**
+         * The page's width. On a phone: a page made only for computers (no
+         * phone size given) starts shrunk to fit, as in a phone's browser. On
+         * a computer: a page that would take the phone's size gets a
+         * computer's width, and the whole of it fits the screen.
+         */
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (!url.startsWith("http")) return
+            val px = view.width / view.resources.displayMetrics.density
+            if (px <= 0f) return
+            val js = if (desktop) {
+                "(function(){var m=document.querySelector('meta[name=viewport]');" +
+                    "if(!m)return 0;m.setAttribute('content','width=1100');return 1})()"
+            } else {
+                "(function(){return document.querySelector('meta[name=viewport]')?1:0})()"
+            }
+            view.evaluateJavascript(js) { r ->
+                val wide = if (desktop) 1100f else 980f
+                if ((desktop && r == "1") || (!desktop && r == "0")) {
+                    view.postDelayed({
+                        try {
+                            view.zoomBy((px / wide).coerceIn(0.25f, 1f))
+                        } catch (_: Exception) {
+                        }
+                    }, 150)
+                }
             }
         }
 
