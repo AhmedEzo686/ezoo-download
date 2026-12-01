@@ -460,13 +460,16 @@ fun kindIcon(category: String, torrent: Boolean = false): Pair<String, Color> = 
 
 fun kindName(category: String): String = L.t("cat_" + category).let { if (it.startsWith("cat_")) L.t("cat_General") else it }
 
-private fun statusText(d: Download): String = when {
+private fun statusText(d: Download): String = d.clip?.let { "✂ $it · " }.orEmpty() + when {
     d.waiting -> L.t("st_waiting_net")
     d.completed -> "${L.t("st_done")} · ${Format.size(d.total ?: d.done)} · ${kindName(d.category)}"
     d.failed -> L.t("st_failed") + " · " + (d.error ?: "")
     d.status == "Downloading" && d.torrent ->
         listOfNotNull(L.t("nav_torrent"), L.t("sources", d.connections).takeIf { d.connections > 0 }, Format.speed(d.speed).takeIf { d.speed > 0 })
             .joinToString(" · ")
+    // a part of a video: its size is not known before, but how far it is
+    d.status == "Downloading" && d.clip != null && (d.total ?: 0L) <= 0L ->
+        "${(d.fraction * 100).toInt()}% · " + Format.progressLine(d.done, null, d.speed, null)
     d.status == "Downloading" -> Format.progressLine(d.done, d.total, d.speed, d.eta)
     d.status == "Connecting" -> L.t("st_connecting")
     d.status == "Queued" -> L.t("st_queued")
@@ -513,7 +516,7 @@ private fun DownloadRow(d: Download) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    d.name,
+                    d.shownName,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     color = Ui.Ink,
@@ -571,7 +574,7 @@ private fun DownloadRow(d: Download) {
 
 @Composable
 private fun ProgressBar(d: Download) {
-    val unknown = (d.running && (d.total == null || d.total == 0L)) || d.status == "Connecting"
+    val unknown = (d.running && (d.total == null || d.total == 0L) && d.fraction <= 0f) || d.status == "Connecting"
     Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)).background(Ui.Track)) {
         val frac = if (unknown) 0.15f else d.progress
         if (frac > 0f) {

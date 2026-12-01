@@ -18,6 +18,8 @@ data class VideoPage(
     /** A photo post (pictures with music): its pictures and music. */
     val photos: List<String> = emptyList(),
     val music: String? = null,
+    /** How long it plays (seconds; 0 = not known). */
+    val duration: Long = 0,
 )
 
 /** Video pages: yt-dlp (Python, inside the app) finds the video, the engine its qualities. */
@@ -56,7 +58,7 @@ object Video {
                     q.optLong("size"), q.optBoolean("audio"),
                 )
             }
-            Result.success(VideoPage(page, o.optString("title"), o.optString("site"), list))
+            Result.success(VideoPage(page, o.optString("title"), o.optString("site"), list, duration = o.optLong("duration")))
         }
     } catch (e: PyException) {
         // yt-dlp's own words, without its "ERROR: [youtube] id:" start

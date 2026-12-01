@@ -19,7 +19,15 @@ data class Download(
     val url: String,
     val waiting: Boolean,
     val connections: Int,
+    /** How far it is (0..1), as the engine counts it (parts too). */
+    val fraction: Float = 0f,
 ) {
+    /** "Download a part": "05:12 → 07:40" (from its name), else null. */
+    val clip: String? get() = CLIP.find(name)?.let { m -> "${m.groupValues[1].replace('-', ':')} → ${m.groupValues[2].replace('-', ':')}" }
+
+    /** The name without the part's times. */
+    val shownName: String get() = if (clip != null) name.replace(CLIP, "").replace(Regex("""\s+\."""), ".").trim() else name
+
     val running get() = status == "Connecting" || status == "Downloading" || status == "Assembling"
     val queued get() = status == "Queued"
     val completed get() = status == "Completed"
@@ -30,10 +38,12 @@ data class Download(
         get() = when {
             completed -> 1f
             total != null && total > 0 -> (done.toFloat() / total).coerceIn(0f, 1f)
-            else -> 0f
+            else -> fraction.coerceIn(0f, 1f)
         }
 
     companion object {
+        private val CLIP = Regex("""\s*\[(\d+(?:-\d\d)+) → (\d+(?:-\d\d)+)\]""")
+
         private fun JSONObject.optLongOrNull(k: String): Long? = if (isNull(k)) null else optLong(k)
         private fun JSONObject.optTextOrNull(k: String): String? = if (isNull(k)) null else optString(k)
 
@@ -56,6 +66,7 @@ data class Download(
                     url = o.optString("url"),
                     waiting = o.optBoolean("waiting"),
                     connections = o.optInt("connections"),
+                    fraction = o.optDouble("fraction", 0.0).toFloat(),
                 )
             }
         } catch (e: Exception) {

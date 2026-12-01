@@ -144,7 +144,7 @@ object Playlists {
                     val page = Video.look(app, e.url).getOrNull() ?: return@withContext 0L
                     val q = pick(page.qualities, quality) ?: return@withContext 0L
                     val name = "${e.index} · " + safe(e.title.ifBlank { page.title }).ifEmpty { "video" }
-                    Engine.addVideo(page.page, q.key, name, folder, true)
+                    Engine.addVideo(page.page, q.key, name, folder, true, -1.0, -1.0)
                 }
                 if (added == 0L) failed++ else update(id) { it.copy(ids = it.ids + added) }
                 DownloadService.start(app)

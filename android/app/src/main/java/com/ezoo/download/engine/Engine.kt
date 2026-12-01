@@ -27,8 +27,11 @@ object Engine {
     /** yt-dlp's JSON for a page made into the qualities (JSON: title, site, options / error). */
     external fun videoOptions(page: String, info: String): String
 
-    /** Download a quality given by [videoOptions]: its number (0 = not added). */
-    external fun addVideo(page: String, key: String, title: String?, saveDir: String?, start: Boolean): Long
+    /**
+     * Download a quality given by [videoOptions]: its number (0 = not added).
+     * [clipFrom] / [clipTo]: only this part (seconds); -1 = the whole video.
+     */
+    external fun addVideo(page: String, key: String, title: String?, saveDir: String?, start: Boolean, clipFrom: Double, clipTo: Double): Long
 
     /** The settings (JSON: dir, categoryFolders, connections, maxActive). */
     external fun settings(): String

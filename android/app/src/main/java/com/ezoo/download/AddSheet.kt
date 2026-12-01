@@ -25,9 +25,16 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
@@ -83,6 +95,10 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
     var folder by remember { mutableStateOf<String?>(null) }
     var connMenu by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<String?>(null) }
+    // "Download a part": on, and from / to (seconds)
+    var clipOn by remember { mutableStateOf(false) }
+    var clipFrom by remember { mutableStateOf(0f) }
+    var clipTo by remember { mutableStateOf(0f) }
 
     // the link is looked at once it stops changing: a file (name, size,
     // folder) or a video page (its qualities, from yt-dlp)
@@ -118,6 +134,9 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
             found = r.fold(
                 onSuccess = { p ->
                     picked = p.qualities.firstOrNull()?.key
+                    clipOn = false
+                    clipFrom = 0f
+                    clipTo = p.duration.coerceAtMost(60).toFloat()
                     // the name: the video's title, which the user may change
                     if (!nameEdited) name = p.title.replace(Regex("""\s+"""), " ").trim().take(80)
                     Found.Video(p)
@@ -193,7 +212,11 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
             }
             f is Found.Video -> {
                 val key = picked ?: return
-                Engine.addVideo(f.page.page, key, name.trim().ifEmpty { null }, folder, start)
+                val part = clipOn && f.page.duration > 0 && clipTo - clipFrom >= 1f
+                Engine.addVideo(
+                    f.page.page, key, name.trim().ifEmpty { null }, folder, start,
+                    if (part) clipFrom.toDouble() else -1.0, if (part) clipTo.toDouble() else -1.0,
+                )
             }
             f is Found.LookingVideo || f is Found.Checking -> return
             else -> {
@@ -289,7 +312,17 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
                     }
                 }
                 is Found.Problem -> Text(f.text, color = Ui.Red, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
-                is Found.Video -> VideoChoices(f.page, picked) { picked = it }
+                is Found.Video -> {
+                    VideoChoices(f.page, picked) { picked = it }
+                    if (f.page.photos.isEmpty() && f.page.duration > 1) {
+                        val q = f.page.qualities.firstOrNull { it.key == picked }
+                        ClipBox(
+                            duration = f.page.duration, on = clipOn, from = clipFrom, to = clipTo, fullSize = q?.size ?: 0L,
+                            onToggle = { clipOn = it },
+                            onRange = { a, b -> clipFrom = a; clipTo = b },
+                        )
+                    }
+                }
                 is Found.File -> {
                     Label(L.t("file_name"))
                     Field(name, { name = it; nameEdited = true }, placeholder = L.t("from_server"))
@@ -398,7 +431,10 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
                         .background(if (ready) Ui.Gradient else androidx.compose.ui.graphics.SolidColor(Ui.Disabled))
                         .clickable(enabled = ready) { add(true) },
                     contentAlignment = Alignment.Center,
-                ) { Text(L.t("start_dl"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                ) {
+                    val part = clipOn && found is Found.Video && picked?.startsWith("media:") != true
+                    Text(if (part) L.t("clip_dl") else L.t("start_dl"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                }
                 Box(
                     Modifier
                         .weight(1f)
@@ -555,6 +591,129 @@ private fun VideoChoices(page: VideoPage, picked: String?, onPick: (String) -> U
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Ui.Chip).padding(horizontal = 8.dp, vertical = 2.dp),
                 )
                 if (q.size > 0) Text(Format.size(q.size), fontSize = 14.sp, color = Ui.Muted)
+            }
+        }
+    }
+}
+
+/** "1:02:05" / "05:12" / "312" -> seconds, or null. */
+private fun parseClock(text: String): Float? {
+    val t = text.trim().map { c -> if (c in '٠'..'٩') '0' + (c - '٠') else c }.joinToString("")
+    if (!Regex("""^\d+(:\d{2}){1,2}$""").matches(t)) return null
+    return t.split(':').fold(0L) { acc, p -> acc * 60 + p.toLong() }.toFloat()
+}
+
+/** "Download a part": on / off, and where it starts and ends. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ClipBox(
+    duration: Long,
+    on: Boolean,
+    from: Float,
+    to: Float,
+    fullSize: Long,
+    onToggle: (Boolean) -> Unit,
+    onRange: (Float, Float) -> Unit,
+) {
+    val max = duration.toFloat()
+    val len = (to - from).coerceAtLeast(0f)
+    fun put(a: Float, b: Float) {
+        val s = a.coerceIn(0f, (max - 1f).coerceAtLeast(0f))
+        val e = b.coerceIn(s + 1f, max)
+        onRange(s, e)
+    }
+    Column(
+        Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (on) Ui.Violet.copy(alpha = 0.07f) else Ui.Card)
+            .border(if (on) 2.dp else 1.dp, if (on) Ui.Violet else Ui.Line, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().clickable { onToggle(!on) }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(L.t("clip_part"), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Ui.Ink)
+                Text(
+                    if (on) L.t("clip_sub", Format.time(from.toLong()), Format.time(to.toLong()), Format.time(len.toLong())) else L.t("clip_off_sub"),
+                    fontSize = 12.sp, color = Ui.Muted,
+                )
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
+            )
+        }
+        if (!on) return@Column
+        // time runs left to right, whatever the language
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column {
+                RangeSlider(
+                    value = from..to,
+                    onValueChange = { r -> put(r.start.roundToInt().toFloat(), r.endInclusive.roundToInt().toFloat()) },
+                    valueRange = 0f..max,
+                    colors = SliderDefaults.colors(thumbColor = Ui.Violet, activeTrackColor = Ui.Violet, inactiveTrackColor = Ui.Track),
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    listOf(0L, duration / 2, duration).forEach { Text(Format.time(it), fontSize = 11.sp, color = Ui.Muted) }
+                }
+            }
+        }
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TimeBox(L.t("clip_start"), from, Modifier.weight(1f), onMinus = { put(from - 1f, to) }, onPlus = { put(from + 1f, to.coerceAtLeast(from + 2f)) }) {
+                put(it, to.coerceAtLeast(it + 1f))
+            }
+            TimeBox(L.t("clip_end"), to, Modifier.weight(1f), onMinus = { put(from.coerceAtMost(to - 2f), to - 1f) }, onPlus = { put(from, to + 1f) }) {
+                put(from.coerceAtMost(it - 1f), it)
+            }
+        }
+        val about = if (fullSize > 0 && max > 0) " · " + L.t("clip_about", Format.size((fullSize * (len / max)).toLong())) else ""
+        Text(
+            L.t("clip_len", Format.time(len.toLong())) + about,
+            fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Ui.Ink,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            textAlign = TextAlign.Center,
+        )
+        Text(L.t("clip_hint"), fontSize = 12.sp, color = Ui.Muted, modifier = Modifier.padding(top = 4.dp))
+        Text(L.t("clip_note"), fontSize = 12.sp, color = Ui.Muted, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun TimeBox(label: String, secs: Float, modifier: Modifier, onMinus: () -> Unit, onPlus: () -> Unit, onTyped: (Float) -> Unit) {
+    val shown = Format.time(secs.toLong())
+    var text by remember(shown) { mutableStateOf(shown) }
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Ui.Card)
+            .border(1.dp, Ui.Line, RoundedCornerShape(12.dp))
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, fontSize = 12.sp, color = Ui.Muted, fontWeight = FontWeight.Bold)
+        BasicTextField(
+            value = text,
+            onValueChange = { t ->
+                text = t
+                parseClock(t)?.let(onTyped)
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            textStyle = TextStyle(
+                fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Ui.Ink, fontFamily = Ui.Cairo,
+                textAlign = TextAlign.Center, textDirection = TextDirection.Ltr,
+            ),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("−" to onMinus, "+" to onPlus).forEach { (s, act) ->
+                Box(
+                    Modifier.size(36.dp, 30.dp).clip(RoundedCornerShape(8.dp)).background(Ui.Chip).clickable { act() },
+                    contentAlignment = Alignment.Center,
+                ) { Text(s, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Ui.Ink) }
             }
         }
     }

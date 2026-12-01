@@ -7,13 +7,13 @@
 mod adblock;
 
 use jni::objects::{JObject, JString};
-use jni::sys::{jboolean, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jdouble, jint, jlong, jlongArray, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use swiftget_engine::ytdlp::{self, YtInfo};
-use swiftget_engine::{Manager, NewDownload, RequestHeaders};
+use swiftget_engine::{Clip, Manager, NewDownload, RequestHeaders};
 
 struct Engine {
     _rt: tokio::runtime::Runtime,
@@ -218,6 +218,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_list<'l>(mut env: JN
                 "waiting": d.waiting,
                 "connections": d.active_connections,
                 "added": d.added_at.timestamp_millis(),
+                "fraction": d.progress(),
             })
         })
         .collect();
@@ -331,7 +332,10 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_videoOptions<'l>(
             })
         })
         .collect();
-    let out = json!({ "title": info.title, "site": info.site, "options": options });
+    // how long it plays (for "Download a part")
+    let duration = info.options.iter().map(|o| o.duration).max().unwrap_or(0);
+    let duration = if duration > 0 { duration } else { full.get("duration").and_then(|d| d.as_f64()).map(|d| d as u64).unwrap_or(0) };
+    let out = json!({ "title": info.title, "site": info.site, "options": options, "duration": duration });
     let mut list = VIDEOS.lock().unwrap_or_else(|p| p.into_inner());
     list.retain(|(p, _)| p != &page);
     list.push((page, info));
@@ -351,9 +355,13 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_addVideo<'l>(
     title: JString<'l>,
     save_dir: JString<'l>,
     start: jboolean,
+    clip_from: jdouble,
+    clip_to: jdouble,
 ) -> jlong {
     let Some(m) = mgr() else { return 0 };
     let (Some(page), Some(key)) = (text(&mut env, &page), text(&mut env, &key)) else { return 0 };
+    // "Download a part": from / to in seconds (below 0: the whole video)
+    let clip = if clip_from >= 0.0 && clip_to > clip_from { Clip::new(clip_from, clip_to, false) } else { None };
     let title = text(&mut env, &title);
     let save_dir = text(&mut env, &save_dir).map(PathBuf::from);
     let found = {
@@ -376,6 +384,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_addVideo<'l>(
         source_key: Some(opt.key.clone()),
         save_dir,
         start: start != JNI_FALSE,
+        clip,
         ..Default::default()
     };
     m.add(req) as jlong

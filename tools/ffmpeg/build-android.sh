@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Ezoo Download's own small ffmpeg for Android: what the app uses of it
 # (joining a video's picture and sound without re-encoding, turning sound
-# into MP3 with LAME, streams into MP4). Nothing else: no network, no
-# devices, no hardware. LGPL build (LAME is LGPL), linked statically.
+# into MP3 with LAME, streams into MP4, cutting a part of a video). Plain
+# http only, no TLS: it reads a video part from the app's own address on
+# the phone (127.0.0.1), never from a site. No devices, no hardware. LGPL build (LAME is LGPL), linked statically.
 #
 #   tools/ffmpeg/build-android.sh <ffmpeg source dir> <lame source dir> <jniLibs dir> [ABI...]
 #
@@ -46,7 +47,7 @@ for ABI in "${ABIS[@]}"; do
     --disable-avdevice --disable-hwaccels --disable-iconv --disable-zlib --disable-bzlib --disable-lzma \
     --enable-static --disable-shared --enable-version3 \
     --enable-libmp3lame \
-    --enable-protocol=file,pipe \
+    --enable-protocol=file,pipe,http,tcp \
     --enable-demuxer=mov,matroska,mpegts,aac,mp3,ogg,flac,wav,ac3,eac3,webvtt,srt \
     --enable-muxer=mp4,ipod,mov,matroska,webm,mp3,mpegts,adts,ogg,opus \
     --enable-decoder=aac,aac_latm,opus,vorbis,mp3,mp3float,flac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le,alac \
