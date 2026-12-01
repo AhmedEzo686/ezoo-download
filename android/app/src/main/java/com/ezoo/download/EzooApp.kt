@@ -21,6 +21,7 @@ class EzooApp : Application() {
         Support.init(this)
         WifiOnly.init(this)
         Web.init(this)
+        Shortcuts.init(this)
         channels()
         // Python for yt-dlp (video pages); it starts in a moment, here once
         try {

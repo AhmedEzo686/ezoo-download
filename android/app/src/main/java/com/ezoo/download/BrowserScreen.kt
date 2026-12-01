@@ -738,6 +738,8 @@ private fun StartPage(b: Browser) {
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { b.open(q) }.padding(horizontal = 10.dp, vertical = 6.dp),
             )
         })
+        // the sites: three always there, and the user's own (the +)
+        ShortcutGrid { b.open(it) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Stat("${Shield.adsBlocked}", L.t("stat_ads"), Modifier.weight(1f))
             Stat("${Shield.popupsBlocked}", L.t("stat_popups"), Modifier.weight(1f))

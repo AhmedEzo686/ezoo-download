@@ -110,6 +110,9 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
             // what sticks out); as on a computer: the whole page fits
             loadWithOverviewMode = false
             useWideViewPort = true
+            // a wide page's text grows to be readable, as in a phone's browser
+            layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+            setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
             setSupportMultipleWindows(true)
@@ -446,12 +449,12 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
             if (px <= 0f) return
             val js = if (desktop) {
                 "(function(){var m=document.querySelector('meta[name=viewport]');" +
-                    "if(!m)return 0;m.setAttribute('content','width=1100');return 1})()"
+                    "if(!m)return 0;m.setAttribute('content','width=980');return 1})()"
             } else {
                 "(function(){return document.querySelector('meta[name=viewport]')?1:0})()"
             }
             view.evaluateJavascript(js) { r ->
-                val wide = if (desktop) 1100f else 980f
+                val wide = 980f
                 if ((desktop && r == "1") || (!desktop && r == "0")) {
                     view.postDelayed({
                         try {
