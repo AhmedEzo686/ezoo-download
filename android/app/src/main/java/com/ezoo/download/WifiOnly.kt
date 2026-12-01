@@ -106,7 +106,7 @@ object WifiOnly {
     }
 
     /** The user asked for it on mobile data: it goes on on Wi-Fi. */
-    fun wait(id: Long) {
+    fun hold(id: Long) {
         if (id !in waiting) {
             waiting.add(id)
             save()

@@ -535,7 +535,7 @@ private fun DownloadRow(d: Download) {
     fun resume() {
         if (WifiOnly.blocked) {
             Toast.makeText(ctx, L.t("wifi_banner"), Toast.LENGTH_SHORT).show()
-            WifiOnly.wait(d.id)
+            WifiOnly.hold(d.id)
             return
         }
         if (d.failed) Engine.restart(d.id) else Engine.start(d.id)
