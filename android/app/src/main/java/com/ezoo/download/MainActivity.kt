@@ -96,7 +96,8 @@ class MainActivity : ComponentActivity() {
         torrentDone = null
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    /** The pickers point at this screen (the small share window may have taken them). */
+    private fun hooks() {
         Torrents.launch = { done ->
             torrentDone = done
             try {
@@ -114,6 +115,10 @@ class MainActivity : ComponentActivity() {
                 folderDone = null
             }
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        hooks()
         // the look: light or dark (the settings, or the phone's)
         Ui.systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -136,6 +141,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        hooks()
         visible = true
     }
 
@@ -216,7 +222,8 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     var about by remember { mutableStateOf(false) }
     var playlist by remember { mutableStateOf<PlaylistInfo?>(null) }
     val activity = LocalContext.current as ComponentActivity
-    val browser = remember { Browser(activity) { adding = it } }
+    val browser = remember { Tabs(activity) { adding = it } }
+    var visits by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { browser.destroy() } }
     // light <-> dark: the activity is made again in the new look
     LaunchedEffect(Ui.dark) { if (Ui.dark != MainActivity.themedDark) activity.recreate() }
@@ -243,7 +250,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
             Toast.makeText(ctx, L.t("engine_error", err), Toast.LENGTH_LONG).show()
         }
     }
-    BackHandler(enabled = page != Page.Downloads && !shield && !about) { page = Page.Downloads }
+    BackHandler(enabled = page != Page.Downloads && !shield && !about && !visits) { page = Page.Downloads }
     BackHandler(enabled = browser.fullscreen != null) { browser.exitFullscreen() }
 
     Box(Modifier.fillMaxSize()) {
@@ -253,12 +260,17 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
             when {
                 shield -> ShieldSettings(onBack = { shield = false })
                 about -> AboutScreen(onBack = { about = false })
+                visits -> VisitsScreen(bookmarks = false, onBack = { visits = false }) {
+                    visits = false
+                    page = Page.Browser
+                    browser.current.open(it)
+                }
                 page == Page.Downloads -> DownloadsScreen(list, torrentsOnly = false, onSettings = { page = Page.Settings })
                 page == Page.Torrent -> DownloadsScreen(list, torrentsOnly = true, onSettings = { page = Page.Settings })
                 page == Page.Browser -> BrowserScreen(browser, onShieldSettings = { shield = true }, onAdd = { adding = it })
-                else -> SettingsScreen(onShield = { shield = true }, onAbout = { about = true })
+                else -> SettingsScreen(onShield = { shield = true }, onAbout = { about = true }, onHistory = { visits = true })
             }
-            if (!shield && !about && (page == Page.Downloads || page == Page.Torrent)) {
+            if (!shield && !about && !visits && (page == Page.Downloads || page == Page.Torrent)) {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -272,7 +284,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
                 ) { Text("+", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold) }
             }
         }
-        if (browser.fullscreen == null) BottomBar(page) { shield = false; about = false; page = it }
+        if (browser.fullscreen == null) BottomBar(page) { shield = false; about = false; visits = false; page = it }
     }
 
     // a video of the page in full screen (its own player)
@@ -368,6 +380,19 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
 
     Column(Modifier.fillMaxSize()) {
         TopBar(if (torrentsOnly) L.t("nav_torrent") else L.t("nav_downloads")) {
+            // "Wi-Fi only": one tap on, one tap off
+            Text(
+                "📶 " + L.t("wifi_short"),
+                color = if (WifiOnly.on) Color.White else Ui.Label, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(if (WifiOnly.on) Ui.Violet else Ui.Soft)
+                    .clickable {
+                        WifiOnly.set(!WifiOnly.on)
+                        Toast.makeText(ctx, if (WifiOnly.on) L.t("wifi_on_toast") else L.t("wifi_off_toast"), Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            )
             SquareButton({ searching = !searching; if (!searching) query = "" }) { Text("🔍", fontSize = 18.sp) }
             Box {
                 SquareButton({ menu = true }) { Text("⚙️", fontSize = 18.sp) }
@@ -381,6 +406,18 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
                     DropdownMenuItem(text = { Text(L.t("nav_settings")) }, onClick = { menu = false; onSettings() })
                 }
             }
+        }
+        if (WifiOnly.blocked) {
+            Text(
+                "⏸ " + L.t("wifi_banner"),
+                color = Color(0xFF8A5A00), fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFFFF4E0))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
         }
         if (searching) {
             Field(query, { query = it }, placeholder = L.t("search_name"), ltr = false, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
@@ -461,6 +498,7 @@ fun kindIcon(category: String, torrent: Boolean = false): Pair<String, Color> = 
 fun kindName(category: String): String = L.t("cat_" + category).let { if (it.startsWith("cat_")) L.t("cat_General") else it }
 
 private fun statusText(d: Download): String = d.clip?.let { "✂ $it · " }.orEmpty() + when {
+    WifiOnly.waits(d) -> "📶 " + L.t("wifi_waiting") + if (d.done > 0) " · " + Format.progressLine(d.done, d.total, 0, null) else ""
     d.waiting -> L.t("st_waiting_net")
     d.completed -> "${L.t("st_done")} · ${Format.size(d.total ?: d.done)} · ${kindName(d.category)}"
     d.failed -> L.t("st_failed") + " · " + (d.error ?: "")
@@ -495,6 +533,11 @@ private fun DownloadRow(d: Download) {
         }
     }
     fun resume() {
+        if (WifiOnly.blocked) {
+            Toast.makeText(ctx, L.t("wifi_banner"), Toast.LENGTH_SHORT).show()
+            WifiOnly.wait(d.id)
+            return
+        }
         if (d.failed) Engine.restart(d.id) else Engine.start(d.id)
         DownloadService.start(ctx)
     }
@@ -637,7 +680,7 @@ fun Field(
 }
 
 @Composable
-private fun SettingsScreen(onShield: () -> Unit, onAbout: () -> Unit) {
+private fun SettingsScreen(onShield: () -> Unit, onAbout: () -> Unit, onHistory: () -> Unit) {
     val ctx = LocalContext.current
     var ytdlp by remember { mutableStateOf("…") }
     LaunchedEffect(Unit) {
@@ -680,8 +723,26 @@ private fun SettingsScreen(onShield: () -> Unit, onAbout: () -> Unit) {
                     colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
                 )
             }
+            OptionCard("📶", L.t("wifi_only"), L.t("wifi_only_sub")) {
+                androidx.compose.material3.Switch(
+                    checked = WifiOnly.on,
+                    onCheckedChange = { WifiOnly.set(it) },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
+                )
+            }
+            FloatingCard()
             Choices("⚡", L.t("conn_per_file"), listOf(1, 2, 4, 8, 16, 32), st.optInt("connections", 8), { "$it" }) { save(conn = it) }
             Choices("⬇️", L.t("at_once"), listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) L.t("no_limit") else "$it" }) { save(max = it) }
+            Box(Modifier.clickable(onClick = onHistory)) {
+                SettingCard("🕘", L.t("history"), L.t("history_sub", Web.history.size) + if (L.rtl) " ‹" else " ›")
+            }
+            OptionCard("🖥", L.t("desktop_default"), L.t("desktop_default_sub")) {
+                androidx.compose.material3.Switch(
+                    checked = Web.desktopDefault,
+                    onCheckedChange = { Web.pickDesktopDefault(it) },
+                    colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
+                )
+            }
             UpdateCard()
             SettingCard("🎬", L.t("videos"), "yt-dlp $ytdlp")
             Box(Modifier.clickable(onClick = onAbout)) {
@@ -908,6 +969,39 @@ private fun SettingCard(icon: String, title: String, sub: String) {
         Column {
             Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ui.Ink)
             Text(sub, color = Ui.Muted, fontSize = 13.sp)
+        }
+    }
+}
+
+/** "The floating icon when a link is shared": on / off, and Android's permission. */
+@Composable
+private fun FloatingCard() {
+    val ctx = LocalContext.current
+    var allowed by remember { mutableStateOf(Bubble.allowed(ctx)) }
+    // back from Android's settings: look again
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allowed = Bubble.allowed(ctx)
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val sub = when {
+        !Web.floating -> L.t("floating_sub")
+        allowed -> L.t("floating_sub")
+        else -> L.t("floating_allow")
+    }
+    Box(Modifier.clickable(enabled = Web.floating && !allowed) { Bubble.askPermission(ctx) }) {
+        OptionCard("🫧", L.t("floating"), sub) {
+            androidx.compose.material3.Switch(
+                checked = Web.floating,
+                onCheckedChange = {
+                    Web.pickFloating(it)
+                    if (it && !Bubble.allowed(ctx)) Bubble.askPermission(ctx)
+                },
+                colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Ui.Violet, checkedThumbColor = Color.White),
+            )
         }
     }
 }

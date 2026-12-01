@@ -41,11 +41,27 @@ data class Media(val url: String, val kind: String, val referer: String)
 data class Notice(val text: String, val url: String?)
 
 /**
- * The browser inside the app: one page at a time, the protection on every
- * request, and every download goes to the app's own downloads.
+ * One page of the browser inside the app (a tab): the protection on every
+ * request, and every download goes to the app's own downloads. [incognito]:
+ * a private page (nothing in the history; its cookies and data go away
+ * when the private pages are closed).
  */
 @SuppressLint("SetJavaScriptEnabled")
-class Browser(private val activity: Activity, private val onDownload: (Adding) -> Unit) {
+class Browser(private val activity: Activity, val incognito: Boolean, private val onDownload: (Adding) -> Unit) {
+    /** A tapped link that opens a new window: a new page (set by [Tabs]). */
+    var onNewTab: ((String) -> Unit)? = null
+
+    /** The start page shows (the page under it stays). */
+    var home by mutableStateOf(false)
+        private set
+
+    /** The site is shown as on a computer. */
+    var desktop by mutableStateOf(false)
+        private set
+
+    /** Find in the page: which match (from 1) of how many. */
+    var found by mutableStateOf(0 to 0)
+        private set
     private val main = Handler(Looper.getMainLooper())
 
     var url by mutableStateOf("")
@@ -80,7 +96,12 @@ class Browser(private val activity: Activity, private val onDownload: (Adding) -
     private var startScript: ScriptHandler? = null
     private var startOrigin: String? = null
 
-    val web: WebView = WebView(activity).apply {
+    /** Private pages live apart (their own cookies and data), where the phone can. */
+    private val apart = incognito && Tabs.privateApart
+
+    val web: WebView = WebView(activity).also {
+        if (apart) WebViewCompat.setProfile(it, Tabs.PRIVATE)
+    }.apply {
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -96,8 +117,11 @@ class Browser(private val activity: Activity, private val onDownload: (Adding) -
             // the phone's own browser engine, as it is: without the marks of
             // an app's page view, which some sites refuse
             userAgentString = userAgentString.replace("; wv)", ")").replace(Regex(""" Version/\d+(\.\d+)*"""), "")
+            textZoom = Web.textZoom
+            if (incognito && !apart) cacheMode = WebSettings.LOAD_NO_CACHE
         }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+        cookies().setAcceptThirdPartyCookies(this, true)
+        setFindListener { active, count, _ -> found = (if (count > 0) active + 1 else 0) to count }
         addJavascriptInterface(Bridge(), bridge)
         webViewClient = Client()
         webChromeClient = Chrome()
@@ -118,11 +142,25 @@ class Browser(private val activity: Activity, private val onDownload: (Adding) -
     }
 
     private fun go(target: String) {
+        home = false
+        mode(target)
         prepare(target)
         web.loadUrl(target)
     }
 
+    /** Back: from the start page to the page under it, else the page before. */
+    val canGoBack: Boolean get() = canBack || (home && url.isNotEmpty())
+
+    fun goHome() {
+        home = true
+        findClear()
+    }
+
     fun back() {
+        if (home && url.isNotEmpty()) {
+            home = false
+            return
+        }
         val list = web.copyBackForwardList()
         list.getItemAtIndex(list.currentIndex - 1)?.url?.let { prepare(it) }
         web.goBack()
@@ -135,9 +173,60 @@ class Browser(private val activity: Activity, private val onDownload: (Adding) -
     }
 
     fun reload() {
+        home = false
         prepare(pageUrl)
         web.reload()
     }
+
+    // ------------------------------------------------------------ phone / computer
+
+    private val phoneAgent: String = web.settings.userAgentString
+
+    /** Chrome as on a computer (the same version as the phone's). */
+    private val desktopAgent: String = run {
+        val chrome = Regex("""Chrome/[\d.]+""").find(phoneAgent)?.value ?: "Chrome/130.0.0.0"
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+    }
+
+    /** The way the site of [target] is shown: true when it changed. */
+    private fun mode(target: String): Boolean {
+        val want = Web.desktopFor(hostOf(target))
+        if (want == desktop && web.settings.userAgentString == (if (want) desktopAgent else phoneAgent)) return false
+        desktop = want
+        web.settings.userAgentString = if (want) desktopAgent else phoneAgent
+        return true
+    }
+
+    /** This site as on a computer, or as on a phone (kept for the site). */
+    fun pickDesktop(value: Boolean) {
+        if (pageUrl.isEmpty()) return
+        Web.setDesktop(pageHost, value)
+        mode(pageUrl)
+        prepare(pageUrl)
+        web.loadUrl(pageUrl)
+    }
+
+    fun applyTextZoom() {
+        web.settings.textZoom = Web.textZoom
+    }
+
+    // ------------------------------------------------------------ find in the page
+
+    fun find(text: String) {
+        if (text.isEmpty()) findClear() else web.findAllAsync(text)
+    }
+
+    fun findNext(forward: Boolean) = web.findNext(forward)
+
+    fun findClear() {
+        web.clearMatches()
+        found = 0 to 0
+    }
+
+    /** The cookies of this page's kind (private pages have their own). */
+    fun cookies(): CookieManager =
+        if (apart) androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(Tabs.PRIVATE).cookieManager
+        else CookieManager.getInstance()
 
     fun exitFullscreen() {
         fullscreenDone?.onCustomViewHidden()
@@ -301,6 +390,12 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                         notice = Notice(L.t("redirect_blocked", u.host), u.toString())
                         return true
                     }
+                    // another site, shown the other way (phone / computer)
+                    if (mode(u.toString())) {
+                        prepare(u.toString())
+                        view.loadUrl(u.toString())
+                        return true
+                    }
                     prepare(u.toString())
                 }
                 return false
@@ -337,6 +432,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
         }
 
         override fun onPageFinished(view: WebView, url: String) {
+            if (!incognito) Web.visited(url, view.title ?: "")
             settled = true
             progress = 1f
             canBack = view.canGoBack()
@@ -359,6 +455,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
 
         override fun onReceivedTitle(view: WebView, t: String?) {
             title = t ?: ""
+            if (!incognito) Web.titled(view.url ?: pageUrl, title)
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -383,7 +480,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                 (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE || hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)
             val free = !Shield.popups || Shield.isAllowed(pageHost)
             if (tappedLink && (free || AdBlock.check(link!!, pageUrl, "document").isEmpty())) {
-                go(link!!)
+                onNewTab?.invoke(link!!) ?: go(link!!)
                 return false
             }
             // the address of the new window: a page view that only listens
@@ -446,7 +543,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                 link = link,
                 fromClipboard = false,
                 referer = pageUrl.ifEmpty { null },
-                cookies = CookieManager.getInstance().getCookie(link),
+                cookies = cookies().getCookie(link),
                 userAgent = agent ?: web.settings.userAgentString,
                 fileName = name,
                 size = length.takeIf { it > 0 },
@@ -477,7 +574,7 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
         link = url,
         fromClipboard = false,
         referer = url,
-        cookies = CookieManager.getInstance().getCookie(url),
+        cookies = cookies().getCookie(url),
         userAgent = web.settings.userAgentString,
         videoPage = true,
         media = media,
@@ -485,8 +582,12 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
     )
 
     fun destroy() {
-        Shield.flush()
-        web.destroy()
+        try {
+            (web.parent as? android.view.ViewGroup)?.removeView(web)
+            web.stopLoading()
+            web.destroy()
+        } catch (_: Exception) {
+        }
     }
 
     companion object {

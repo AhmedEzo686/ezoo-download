@@ -19,6 +19,8 @@ class EzooApp : Application() {
         Ui.init(this)
         Playlists.init(this)
         Support.init(this)
+        WifiOnly.init(this)
+        Web.init(this)
         channels()
         // Python for yt-dlp (video pages); it starts in a moment, here once
         try {
@@ -35,6 +37,8 @@ class EzooApp : Application() {
         if (engineError == null) Shield.start(this)
         // downloads that were running when the app was closed go on
         if (engineError == null && Engine.busy()) DownloadService.start(this)
+        // stopped for Wi-Fi, and the phone is on Wi-Fi now: they go on
+        if (engineError == null) WifiOnly.check()
     }
 
     private fun channels() {

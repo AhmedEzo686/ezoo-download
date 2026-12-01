@@ -61,7 +61,12 @@ class DownloadService : Service() {
 
     private val tick = object : Runnable {
         override fun run() {
-            val all = Download.parseList(Engine.list())
+            var all = Download.parseList(Engine.list())
+            // "Wi-Fi only" and on mobile data: they stop and wait
+            if (WifiOnly.blocked && all.any { it.running || it.queued }) {
+                WifiOnly.check(all)
+                all = Download.parseList(Engine.list())
+            }
             val active = all.filter { it.running || it.queued }
             finished(all)
             if (active.isEmpty()) {

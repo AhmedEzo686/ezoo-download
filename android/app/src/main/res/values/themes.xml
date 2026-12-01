@@ -11,4 +11,13 @@
         <item name="android:navigationBarColor">#FF0E1020</item>
         <item name="android:windowBackground">#FF0E1020</item>
     </style>
+    <!-- the small window over another app: see-through around it -->
+    <style name="Theme.Ezoo.Quick" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

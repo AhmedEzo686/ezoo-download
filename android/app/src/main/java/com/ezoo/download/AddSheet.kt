@@ -80,7 +80,7 @@ private val CONNECTIONS = listOf(1, 2, 4, 8, 16, 32)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> Unit = {}) {
+fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> Unit = {}, onOpenApp: (() -> Unit)? = null) {
     // a playlist link: the whole list (true) or its one video
     var whole by remember(first) { mutableStateOf(true) }
     val ctx = LocalContext.current
@@ -444,6 +444,14 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
                         .clickable(enabled = ready) { add(false) },
                     contentAlignment = Alignment.Center,
                 ) { Text(L.t("later"), color = Ui.Label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+            }
+            // the small window over another app: the whole app, for more
+            if (onOpenApp != null) {
+                Text(
+                    L.t("open_in_app"),
+                    color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpenApp() }.padding(8.dp),
+                )
             }
         }
     }
