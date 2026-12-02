@@ -9,15 +9,25 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Add the official APK to this existing release (e.g. v1.0.13); empty: build only"
+        description: "Add the official APK to this release (e.g. v1.0.13); empty: build only"
         required: false
         default: ""
+      copy_from:
+        description: "A release for Android only: a new draft release_tag, with the Windows / Firefox files of this release byte for byte (e.g. v1.0.13), so they get no update"
+        required: false
+        default: ""
+      publish:
+        description: "Only publish the draft release_tag (after it was checked)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   apk:
+    if: ${{ !inputs.publish }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -161,6 +171,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
+          FROM: ${{ inputs.copy_from }}
         run: |
+          set -euo pipefail
+          R="${{ github.repository }}"
           test "$(cat android-release/KIND.txt)" = official || { echo "::error::not signed with the official key"; exit 1; }
-          gh release upload "$TAG" android-release/EzooDownload-Android.apk android-release/version-android.json --repo "${{ github.repository }}"
+          if [ -n "$FROM" ]; then
+            # the other programs' files, the same bytes as $FROM: checked
+            # against its SHA256SUMS, and their versions are $FROM's own
+            mkdir keep
+            gh release download "$FROM" -R "$R" -D keep \
+              -p EzooDownload-Setup.exe -p EzooDownload-Setup-Windows-7-8-8.1.exe \
+              -p version.json -p version-legacy.json -p ezoo-download-firefox.xpi \
+              -p firefox-updates.json -p ffmpeg.exe -p ffmpeg-x86.exe -p SHA256SUMS.txt
+            (cd keep && sha256sum -c SHA256SUMS.txt)
+            test "$(jq -r .version keep/version.json)" = "${FROM#v}"
+            test "$(jq -r .version keep/version-legacy.json)" = "${FROM#v}"
+            grep -q "\"version\": \"${FROM#v}\"" keep/firefox-updates.json
+            # a draft: hidden from people and from the programs until published
+            gh release create "$TAG" -R "$R" --draft --target "$GITHUB_SHA" --title "Ezoo Download ${TAG#v}" \
+              --notes "$(printf 'Ezoo Download %s\n\nتحديث لنسخة الأندرويد. نسخ الويندوز وإضافة فايرفوكس كما هي في %s.\n\nAndroid update. The Windows versions and the Firefox add-on are the same as in %s.\n' "${TAG#v}" "${FROM#v}" "${FROM#v}")"
+            cp android-release/EzooDownload-Android.apk android-release/version-android.json keep/
+            (cd keep && sha256sum EzooDownload-Android.apk version-android.json >> SHA256SUMS.txt && cat SHA256SUMS.txt)
+            gh release upload "$TAG" -R "$R" keep/*
+          else
+            gh release upload "$TAG" android-release/EzooDownload-Android.apk android-release/version-android.json --repo "$R"
+          fi
+
+  # the draft made above, published (it becomes the latest release)
+  publish:
+    if: ${{ inputs.publish && inputs.release_tag != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: gh release edit "$TAG" -R "${{ github.repository }}" --draft=false --latest
