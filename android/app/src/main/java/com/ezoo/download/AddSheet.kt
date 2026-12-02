@@ -77,12 +77,6 @@ private sealed class Found {
 
     /** A web page (no file, no video): its files are tapped in the browser. */
     data class WebPage(val url: String) : Found()
-
-    /** Looking for the files a web page links to. */
-    data object LookingFiles : Found()
-
-    /** The files a web page links to: one tap downloads one. */
-    data class PageList(val url: String, val files: List<PageFile>) : Found()
 }
 
 private val CONNECTIONS = listOf(1, 2, 4, 8, 16, 32)
@@ -146,17 +140,6 @@ fun AddSheet(
         suspend fun asVideo(page: Boolean = false) {
             found = Found.LookingVideo
             val r = withContext(Dispatchers.IO) { Video.look(ctx, url) }
-            // a web page, not a video: the files it links to
-            if (r.isFailure && page && !(same && first.media.isNotEmpty())) {
-                found = Found.LookingFiles
-                val files = PageFiles.find(ctx, url)
-                found = when {
-                    files.isNotEmpty() -> Found.PageList(url, files)
-                    onBrowse != null -> Found.WebPage(url)
-                    else -> Found.Problem(L.t("no_files_page"))
-                }
-                return
-            }
             found = r.fold(
                 onSuccess = { p ->
                     picked = p.qualities.firstOrNull()?.key
@@ -340,46 +323,6 @@ fun AddSheet(
                     }
                 }
                 is Found.Problem -> Text(f.text, color = Ui.Red, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
-                Found.LookingFiles -> Waiting(L.t("looking_files"))
-                is Found.PageList -> {
-                    Text("📄 " + L.t("page_files", f.files.size), color = Ui.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp))
-                    Text(L.t("page_files_sub"), color = Ui.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
-                    Column(Modifier.padding(top = 6.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                        f.files.forEach { pf ->
-                            Row(
-                                Modifier
-                                    .padding(top = 6.dp)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Ui.Card)
-                                    .border(1.dp, Ui.Line, RoundedCornerShape(14.dp))
-                                    .clickable { link = pf.url; fromClipboard = false }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text("⬇", fontSize = 16.sp, color = Ui.Violet, fontWeight = FontWeight.ExtraBold)
-                                Text(
-                                    pf.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Ui.Ink, maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                                    style = TextStyle(textDirection = TextDirection.Ltr),
-                                )
-                                if (pf.kind.isNotEmpty()) {
-                                    Text(
-                                        pf.kind.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Ui.Label,
-                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Ui.Chip).padding(horizontal = 7.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (onBrowse != null) {
-                        Text(
-                            L.t("open_in_browser"), color = Ui.Violet, fontWeight = FontWeight.Bold, fontSize = 14.sp, textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(10.dp)).clickable { onBrowse(f.url) }.padding(8.dp),
-                        )
-                    }
-                }
                 is Found.WebPage -> {
                     Text("🌐 " + L.t("web_page"), color = Ui.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp))
                     Text(L.t("web_page_sub"), color = Ui.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
