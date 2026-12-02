@@ -16,6 +16,11 @@ on:
         description: "A release for Android only: a new draft release_tag, with the Windows / Firefox files of this release byte for byte (e.g. v1.0.13), so they get no update"
         required: false
         default: ""
+      replace:
+        description: "Replace the Android files of release_tag (the same version, a fixed build); the other files are not touched"
+        type: boolean
+        required: false
+        default: false
       publish:
         description: "Only publish the draft release_tag (after it was checked)"
         type: boolean
@@ -172,11 +177,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
           FROM: ${{ inputs.copy_from }}
+          REPLACE: ${{ inputs.replace }}
         run: |
           set -euo pipefail
           R="${{ github.repository }}"
           test "$(cat android-release/KIND.txt)" = official || { echo "::error::not signed with the official key"; exit 1; }
-          if [ -n "$FROM" ]; then
+          if [ "$REPLACE" = true ]; then
+            # the same version again (a fixed build): only the Android files
+            # and their lines in SHA256SUMS change
+            V="$(jq -r .version android-release/version-android.json)"
+            test "v$V" = "$TAG" || { echo "::error::the build is $V, not $TAG"; exit 1; }
+            mkdir sums && gh release download "$TAG" -R "$R" -D sums -p SHA256SUMS.txt
+            grep -v -e ' EzooDownload-Android.apk$' -e ' version-android.json$' sums/SHA256SUMS.txt > SHA256SUMS.txt
+            (cd android-release && sha256sum EzooDownload-Android.apk version-android.json) >> SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            gh release upload "$TAG" -R "$R" --clobber android-release/EzooDownload-Android.apk android-release/version-android.json SHA256SUMS.txt
+          elif [ -n "$FROM" ]; then
             # the other programs' files, the same bytes as $FROM: checked
             # against its SHA256SUMS, and their versions are $FROM's own
             mkdir keep
