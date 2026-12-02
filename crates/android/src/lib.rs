@@ -562,6 +562,7 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateCheck<'l>(
     _this: JObject<'l>,
     abi: JString<'l>,
 ) -> jstring {
+    use swiftget_engine::http::SendOrdered;
     use swiftget_engine::selfupdate;
     let Some(m) = mgr() else { return jtext(&mut env, r#"{"error":"the engine is not running"}"#) };
     let abi = text(&mut env, &abi).unwrap_or_else(|| "arm64".into());
@@ -575,7 +576,9 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateCheck<'l>(
             .get(&url)
             .header(swiftget_engine::reqwest::header::CACHE_CONTROL, "no-cache")
             .timeout(std::time::Duration::from_secs(30))
-            .send()
+            // the engine's client follows no redirect by itself, and this
+            // address always sends on to the file of the latest release
+            .send_ordered()
             .await?;
         // no Android version in the latest release yet
         if resp.status() == swiftget_engine::reqwest::StatusCode::NOT_FOUND {

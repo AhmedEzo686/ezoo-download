@@ -84,7 +84,8 @@ pub async fn update(client: &swiftget_engine::reqwest::Client, dir: &Path) -> (u
         let file = out.join(format!("{group}--{name}.txt"));
         let client = client.clone();
         set.spawn(async move {
-            let r = client.get(url.as_str()).timeout(Duration::from_secs(60)).send().await;
+            // redirects followed (the engine's client follows none by itself)
+            let r = swiftget_engine::http::SendOrdered::send_ordered(client.get(url.as_str()).timeout(Duration::from_secs(60))).await;
             let text = match r {
                 Ok(r) if r.status().is_success() => r.text().await.ok(),
                 _ => None,
