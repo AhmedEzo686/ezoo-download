@@ -444,6 +444,11 @@ private fun BrowserMenu(
             }
             MenuRow("A", L.t("text_size"), "${Web.textZoom}%", onClick = onTextSize)
             if (page) {
+                // sites that refuse this page view (some sign-ins): the phone's own browser, inside the app
+                MenuRow("🌐", L.t("open_chrome"), L.t("open_chrome_sub")) {
+                    onClose()
+                    ChromeTab.open(ctx, b.url)
+                }
                 MenuRow("↗", L.t("open_other")) {
                     onClose()
                     try {

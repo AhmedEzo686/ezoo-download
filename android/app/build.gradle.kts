@@ -112,4 +112,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     // the browser: page fixes that run before the page's own scripts
     implementation("androidx.webkit:webkit:1.13.0")
+    // a page in the phone's own browser, inside the app (sites that refuse an app's page view)
+    implementation("androidx.browser:browser:1.8.0")
 }
