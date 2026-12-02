@@ -26,6 +26,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.webkit.ScriptHandler
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.ezoo.download.engine.AdBlock
@@ -50,6 +52,12 @@ data class Notice(val text: String, val url: String?)
 class Browser(private val activity: Activity, val incognito: Boolean, private val onDownload: (Adding) -> Unit) {
     /** A tapped link that opens a new window: a new page (set by [Tabs]). */
     var onNewTab: ((String) -> Unit)? = null
+
+    /** A window the page opens on a tap (a sign-in, say): a new page that stays tied to it. */
+    var onPopup: (() -> Browser)? = null
+
+    /** The page closes its own window. */
+    var onClosed: (() -> Unit)? = null
 
     /** The start page shows (the page under it stays). */
     var home by mutableStateOf(false)
@@ -124,6 +132,13 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
             if (incognito && !apart) cacheMode = WebSettings.LOAD_NO_CACHE
         }
         cookies().setAcceptThirdPartyCookies(this, true)
+        // as the phone's browser: no header naming the app on every request
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+            }
+        } catch (_: Throwable) {
+        }
         setFindListener { active, count, _ -> found = (if (count > 0) active + 1 else 0) to count }
         addJavascriptInterface(Bridge(), bridge)
         webViewClient = Client()
@@ -191,12 +206,40 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
     }
 
+    /** What the page view says it is by default (brands, phone…). */
+    private val baseHints: UserAgentMetadata? = try {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) WebSettingsCompat.getUserAgentMetadata(web.settings) else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    /**
+     * The same as the address line says, in the page's own questions
+     * (client hints): a browser on a phone, or on a computer; not "an app's
+     * page view", which some sites refuse or break on.
+     */
+    private fun hints(desktop: Boolean) {
+        val base = baseHints ?: return
+        try {
+            val brands = base.brandVersionList.filter { !it.brand.contains("WebView", ignoreCase = true) }
+            val b = UserAgentMetadata.Builder(base).setBrandVersionList(brands).setMobile(!desktop)
+            if (desktop) b.setPlatform("Linux").setPlatformVersion("").setModel("")
+            WebSettingsCompat.setUserAgentMetadata(web.settings, b.build())
+        } catch (_: Throwable) {
+        }
+    }
+
+    init {
+        hints(false)
+    }
+
     /** The way the site of [target] is shown: true when it changed. */
     private fun mode(target: String): Boolean {
         val want = Web.desktopFor(hostOf(target))
         if (want == desktop && web.settings.userAgentString == (if (want) desktopAgent else phoneAgent)) return false
         desktop = want
         web.settings.userAgentString = if (want) desktopAgent else phoneAgent
+        hints(want)
         return true
     }
 
@@ -462,6 +505,10 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onCloseWindow(window: WebView) {
+            onClosed?.invoke()
+        }
+
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             progress = newProgress / 100f
         }
@@ -495,6 +542,15 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
             if (tappedLink && (free || AdBlock.check(link!!, pageUrl, "document").isEmpty())) {
                 onNewTab?.invoke(link!!) ?: go(link!!)
                 return false
+            }
+            // a window opened by a tap on a button (a sign-in with another
+            // account, say): a real new page, tied to this one
+            val popup = onPopup
+            if (isUserGesture && popup != null) {
+                val t = popup()
+                (resultMsg.obj as WebView.WebViewTransport).webView = t.web
+                resultMsg.sendToTarget()
+                return true
             }
             // the address of the new window: a page view that only listens
             val catcher = WebView(activity)

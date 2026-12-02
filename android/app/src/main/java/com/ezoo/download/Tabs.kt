@@ -14,6 +14,7 @@ import androidx.webkit.WebViewFeature
  * Closing the last private page wipes what the private pages kept.
  */
 class Tabs(private val activity: Activity, private val onDownload: (Adding) -> Unit) {
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     val all = mutableStateListOf<Browser>()
 
     var current by mutableStateOf(make(false))
@@ -30,6 +31,8 @@ class Tabs(private val activity: Activity, private val onDownload: (Adding) -> U
 
     private fun make(incognito: Boolean): Browser = Browser(activity, incognito, onDownload).also { b ->
         b.onNewTab = { link -> open(link, b.incognito) }
+        b.onPopup = { add(b.incognito) }
+        b.onClosed = { main.post { close(b) } }
     }
 
     val ordinary: List<Browser> get() = all.filter { !it.incognito }
