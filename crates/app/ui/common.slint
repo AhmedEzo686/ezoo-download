@@ -26,6 +26,9 @@ export struct DownloadRow {
     parent: string,
     // 0 queued, 1 running, 2 paused, 3 complete, 4 error
     state: int,
+    // the state in words ("Paused"…), for screen readers (NVDA…): the
+    // status column shows only "45.20%" for a running and a paused download
+    state-text: string,
 }
 
 // a column of the download list, in the order shown (drag to move / resize)
@@ -1060,6 +1063,16 @@ export component ToolBtn inherits Rectangle {
         if (k == "torrent") { return "down"; }
         return "info";
     }
+    // screen readers (NVDA…): a button with its name and what it does
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-description: root.describe(root.icon);
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
     // what the button does, shown when the mouse rests on it
     pure function describe(k: string) -> string {
         if (k == "add") { return @tr("Download a file from an address you type or paste (Ctrl+N)."); }
@@ -1177,6 +1190,21 @@ export component TreeItem inherits Rectangle {
     callback toggle();
     // right click, at this position inside the item
     callback context(length, length);
+    // screen readers (NVDA…): its place among the items that show (from 0)
+    in property <int> a11y-index;
+    accessible-role: list-item;
+    accessible-label: root.count == "" ? root.text : root.text + " (" + root.count + ")";
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-item-index: root.a11y-index;
+    accessible-expandable: root.expandable;
+    accessible-expanded: root.expanded;
+    accessible-action-default => {
+        root.clicked();
+    }
+    accessible-action-expand => {
+        root.toggle();
+    }
     height: Theme.depth ? 30px : 23px;
     border-radius: Theme.depth ? Theme.card-radius - 2px : 0px;
     background: Theme.depth && root.selected
@@ -1382,6 +1410,104 @@ export component HeaderCell inherits Rectangle {
                 // Arabic: the edge is on the left, pulling it left widens the column
                 root.resized(max(36px, root.start-width + (Theme.rtl ? -1 : 1) * (self.absolute-position.x + self.mouse-x - root.start-x)));
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ screen readers
+
+// A list for the keyboard and for screen readers (NVDA…) that draws nothing.
+// It lies under a list the program draws itself, and its children (one per
+// row, drawn as nothing too) tell what each row is; the reader follows
+// `current`. Up / Down, Home / End, Page Up / Page Down move, Space checks.
+export component KeyList inherits FocusScope {
+    in property <int> count;
+    in property <string> label;
+    in-out property <int> current;
+    // how many rows a page is (Page Up / Page Down)
+    in property <int> page: 10;
+    // false: the keys go on to the window (the main list moves its own way)
+    in property <bool> handle-keys: true;
+    callback toggle(int);
+    accessible-role: list;
+    accessible-label: root.label;
+    accessible-item-count: root.count;
+    // no row yet (-1): the reader is on the list itself ("Downloads, 7 items")
+    accessible-delegate-focus: root.count > 0 && root.current >= 0 ? min(root.current, root.count - 1) : -1;
+    function go(i: int) {
+        if (root.count > 0) {
+            root.current = max(0, min(root.count - 1, i));
+        }
+    }
+    key-pressed(event) => {
+        if (!root.handle-keys || event.modifiers.control || event.modifiers.alt) {
+            return reject;
+        }
+        if (event.text == Key.UpArrow) {
+            root.go(root.current - 1);
+            return accept;
+        }
+        if (event.text == Key.DownArrow) {
+            root.go(root.current + 1);
+            return accept;
+        }
+        if (event.text == Key.PageUp) {
+            root.go(root.current - root.page);
+            return accept;
+        }
+        if (event.text == Key.PageDown) {
+            root.go(root.current + root.page);
+            return accept;
+        }
+        if (event.text == Key.Home) {
+            root.go(0);
+            return accept;
+        }
+        if (event.text == Key.End) {
+            root.go(root.count - 1);
+            return accept;
+        }
+        if (event.text == " " && root.count > 0) {
+            root.toggle(max(0, min(root.current, root.count - 1)));
+            return accept;
+        }
+        reject
+    }
+    @children
+}
+
+// The check lists of files (site grabber, playlist, torrent) for the
+// keyboard and screen readers: put under the drawn list, as big as it.
+export component LinkChecks inherits KeyList {
+    in property <[LinkRow]> rows;
+    in property <length> row-height;
+    // where the drawn rows start (below the header), how far they are scrolled
+    // and how high the part that shows them is
+    in property <length> top;
+    in property <length> scroll;
+    in property <length> shown-height;
+    count: root.rows.length;
+    page: max(1, floor(root.shown-height / root.row-height));
+    pure function join(a: string, b: string) -> string {
+        return a == "" ? b : b == "" ? a : a + ", " + b;
+    }
+    for l[i] in root.rows: Rectangle {
+        // where its row is drawn; a row scrolled away stays at the edge
+        // (a reader skips what is outside the window)
+        x: 0;
+        y: max(root.top, min(root.top + root.shown-height - root.row-height, root.top + root.scroll + i * root.row-height));
+        width: root.width;
+        height: root.row-height;
+        accessible-role: list-item;
+        accessible-label: l.name != "" ? l.name : l.url;
+        accessible-description: root.join(root.join(l.size, l.ext), l.text);
+        accessible-checkable: true;
+        accessible-checked: l.checked;
+        // from 0; the reader takes "of N" from the list
+        accessible-item-index: i;
+        accessible-action-default => {
+            root.current = i;
+            root.toggle(i);
         }
     }
 }
