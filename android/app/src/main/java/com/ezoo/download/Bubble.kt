@@ -59,12 +59,32 @@ object Bubble {
         if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
+    /** A link was shared: the icon shows at once, turning while it is read. */
+    private var waiting = false
+
+    fun wait(ctx: Context) {
+        if (!allowed(ctx.applicationContext)) return
+        waiting = true
+        place(ctx.applicationContext)
+    }
+
+    /** The small window closed with nothing downloaded. */
+    fun cancelWait() {
+        waiting = false
+        if (ids.isEmpty()) hide()
+    }
+
     /** Show (or add to) the icon for these downloads. */
     fun show(ctx: Context, newIds: Collection<Long>) {
         val app = ctx.applicationContext
+        waiting = false
         if (newIds.isEmpty() || !allowed(app)) return
         ids += newIds
         doneAt = 0L
+        place(app)
+    }
+
+    private fun place(app: Context) {
         if (icon == null) {
             val wm = app.getSystemService(WindowManager::class.java) ?: return
             val size = dp(app, 68)
@@ -101,11 +121,20 @@ object Bubble {
         hideZone()
         icon = null
         ids.clear()
+        waiting = false
     }
 
     private val tick = object : Runnable {
         override fun run() {
             val v = icon ?: return
+            if (ids.isEmpty() && waiting) {
+                // the link is being read
+                v.state = State.Running
+                v.fraction = 0f
+                v.invalidate()
+                main.postDelayed(this, 700)
+                return
+            }
             val all = Download.parseList(Engine.list()).associateBy { it.id }
             val mine = ids.mapNotNull { all[it] }
             if (mine.isEmpty()) {

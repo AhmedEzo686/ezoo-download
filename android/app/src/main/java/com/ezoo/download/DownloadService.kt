@@ -92,6 +92,7 @@ class DownloadService : Service() {
         for (d in all) {
             if (d.id in done && d.completed) {
                 Support.countDownload()
+                Covers.done(this, d)
                 MediaScannerConnection.scanFile(this, arrayOf(d.path), null, null)
                 notify(ID_DONE_BASE + d.id.toInt(), doneNotification(d, true))
             }

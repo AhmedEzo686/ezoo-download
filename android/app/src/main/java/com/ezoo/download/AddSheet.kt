@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -106,6 +107,8 @@ fun AddSheet(
     var picked by remember { mutableStateOf<String?>(null) }
     // "Download a part": on, and from / to (seconds)
     var clipOn by remember { mutableStateOf(false) }
+    // a subtitle to download with the video (none: null)
+    var pickedSub by remember { mutableStateOf<Subtitle?>(null) }
     var clipFrom by remember { mutableStateOf(0f) }
     var clipTo by remember { mutableStateOf(0f) }
 
@@ -144,6 +147,7 @@ fun AddSheet(
                 onSuccess = { p ->
                     picked = p.qualities.firstOrNull()?.key
                     clipOn = false
+                    pickedSub = null
                     clipFrom = 0f
                     clipTo = p.duration.coerceAtMost(60).toFloat()
                     // the name: the video's title, which the user may change
@@ -224,10 +228,19 @@ fun AddSheet(
             f is Found.Video -> {
                 val key = picked ?: return
                 val part = clipOn && f.page.duration > 0 && clipTo - clipFrom >= 1f
-                Engine.addVideo(
+                val vid = Engine.addVideo(
                     f.page.page, key, name.trim().ifEmpty { null }, folder, start,
                     if (part) clipFrom.toDouble() else -1.0, if (part) clipTo.toDouble() else -1.0,
                 )
+                // an MP3: the video's picture as its cover, once it is done
+                if (vid != 0L && key.endsWith("|MP3")) f.page.thumb?.let { Covers.remember(ctx, vid, it) }
+                // the subtitle chosen: a file of its own next to the video
+                val sub = pickedSub
+                if (vid != 0L && sub != null) {
+                    val base = name.trim().ifEmpty { f.page.title }.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), "_").take(150).ifBlank { "video" }
+                    Engine.add(sub.url, "$base.${sub.lang}.${sub.ext}", f.page.page, null, null, 1, folder, start)
+                }
+                vid
             }
             f is Found.LookingVideo || f is Found.Checking -> return
             else -> {
@@ -334,6 +347,10 @@ fun AddSheet(
                 }
                 is Found.Video -> {
                     VideoChoices(f.page, picked) { picked = it }
+                    if (f.page.subs.isNotEmpty()) {
+                        val q = f.page.qualities.firstOrNull { it.key == picked }
+                        if (q?.audio != true) SubtitleChoices(f.page.subs, pickedSub) { pickedSub = it }
+                    }
                     if (f.page.photos.isEmpty() && f.page.duration > 1) {
                         val q = f.page.qualities.firstOrNull { it.key == picked }
                         ClipBox(
@@ -743,6 +760,27 @@ private fun TimeBox(label: String, secs: Float, modifier: Modifier, onMinus: () 
                     contentAlignment = Alignment.Center,
                 ) { Text(s, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Ui.Ink) }
             }
+        }
+    }
+}
+
+/** A subtitle to download with the video: none, or one of the page's. */
+@Composable
+private fun SubtitleChoices(subs: List<Subtitle>, now: Subtitle?, onPick: (Subtitle?) -> Unit) {
+    Text(L.t("subtitle"), color = Ui.Label, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
+    Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val all: List<Subtitle?> = listOf(null) + subs
+        all.forEach { s ->
+            val on = s == now
+            Text(
+                if (s == null) L.t("subtitle_none") else s.name + if (s.auto) " · " + L.t("subtitle_auto") else "",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (on) Ui.Violet else Ui.Chip)
+                    .clickable { onPick(s) }
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                color = if (on) Color.White else Ui.Label, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
+            )
         }
     }
 }

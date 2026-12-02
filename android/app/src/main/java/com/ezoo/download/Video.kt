@@ -10,6 +10,9 @@ import java.io.File
 /** One quality of a video page. */
 data class Quality(val key: String, val label: String, val sub: String, val ext: String, val size: Long, val audio: Boolean)
 
+/** A subtitle of a video: its language, a file of it, made by the site (auto) or by people. */
+data class Subtitle(val lang: String, val name: String, val url: String, val ext: String, val auto: Boolean)
+
 data class VideoPage(
     val page: String,
     val title: String,
@@ -20,6 +23,10 @@ data class VideoPage(
     val music: String? = null,
     /** How long it plays (seconds; 0 = not known). */
     val duration: Long = 0,
+    /** Its subtitles (none: an empty list). */
+    val subs: List<Subtitle> = emptyList(),
+    /** Its picture (a JPEG or PNG; for an MP3's cover). */
+    val thumb: String? = null,
 )
 
 /** Video pages: yt-dlp (Python, inside the app) finds the video, the engine its qualities. */
@@ -83,7 +90,13 @@ object Video {
                     q.optLong("size"), q.optBoolean("audio"),
                 )
             }
-            Result.success(VideoPage(page, o.optString("title"), o.optString("site"), list, duration = o.optLong("duration")))
+            val full = try { JSONObject(json) } catch (_: Exception) { null }
+            Result.success(
+                VideoPage(
+                    page, o.optString("title"), o.optString("site"), list, duration = o.optLong("duration"),
+                    subs = subtitlesOf(full), thumb = coverOf(full),
+                )
+            )
         }
     } catch (e: PyException) {
         // yt-dlp's own words, without its "ERROR: [youtube] id:" start
@@ -91,6 +104,57 @@ object Video {
         Result.failure(Exception(msg.ifEmpty { "the video was not found on this page" }))
     } catch (e: Exception) {
         Result.failure(e)
+    }
+
+    /**
+     * The subtitles yt-dlp found: the ones people made, and of the site's
+     * own (automatic) ones only the video's language, Arabic and English
+     * (there are dozens of machine translations).
+     */
+    private fun subtitlesOf(full: JSONObject?): List<Subtitle> {
+        if (full == null) return emptyList()
+        val out = ArrayList<Subtitle>()
+        val lang = full.optString("language").substringBefore('-')
+        fun take(o: JSONObject?, auto: Boolean) {
+            o ?: return
+            for (code in o.keys()) {
+                if (code == "live_chat" || code.startsWith("rechat")) continue
+                if (auto && !(code.endsWith("-orig") || code == lang || code == "ar" || code == "en")) continue
+                val forms = o.optJSONArray(code) ?: continue
+                var pick: JSONObject? = null
+                for (ext in listOf("srt", "vtt")) {
+                    for (i in 0 until forms.length()) {
+                        val f = forms.optJSONObject(i) ?: continue
+                        if (f.optString("ext") == ext && f.optString("url").startsWith("http")) { pick = f; break }
+                    }
+                    if (pick != null) break
+                }
+                val f = pick ?: continue
+                val clean = code.removeSuffix("-orig")
+                if (out.any { it.lang == clean && it.auto == auto }) continue
+                out += Subtitle(clean, f.optString("name").ifBlank { clean }, f.getString("url"), f.getString("ext"), auto)
+            }
+        }
+        take(full.optJSONObject("subtitles"), false)
+        take(full.optJSONObject("automatic_captions"), true)
+        // people's first, then the site's; Arabic and English up front
+        return out.sortedWith(compareBy({ it.auto }, { when (it.lang.substringBefore('-')) { "ar" -> 0; "en" -> 1; else -> 2 } })).take(12)
+    }
+
+    /** A picture of the video that an MP3 can carry (JPEG / PNG, not WebP). */
+    private fun coverOf(full: JSONObject?): String? {
+        full ?: return null
+        val list = full.optJSONArray("thumbnails")
+        if (list != null) {
+            for (i in list.length() - 1 downTo 0) {
+                val u = list.optJSONObject(i)?.optString("url") ?: continue
+                val path = u.substringBefore('?').lowercase()
+                if (u.startsWith("http") && (path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png"))) return u
+            }
+        }
+        val t = full.optString("thumbnail")
+        val path = t.substringBefore('?').lowercase()
+        return if (t.startsWith("http") && !path.endsWith(".webp")) t else null
     }
 
     /** A TikTok photo post (yt-dlp has no reader for them), else null. */
@@ -151,6 +215,29 @@ object Video {
         Result.failure(Exception(msg.ifEmpty { "the playlist could not be read" }))
     } catch (e: Exception) {
         Result.failure(e)
+    }
+
+    /**
+     * The newer yt-dlp the app fetched (sites change often and yt-dlp
+     * follows them) is used first; once a day, a newer one is looked for.
+     */
+    fun freshTool(ctx: Context) {
+        val dir = File(ctx.filesDir, "yt-dlp")
+        try {
+            Python.getInstance().getModule("ezoo_video").callAttr("use_fresh", dir.absolutePath)
+        } catch (_: Throwable) {
+            return
+        }
+        val prefs = ctx.getSharedPreferences("yt_dlp", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() - prefs.getLong("checked", 0) < 20 * 3600 * 1000L) return
+        Thread {
+            try {
+                Python.getInstance().getModule("ezoo_video").callAttr("update_ytdlp", dir.absolutePath)
+                prefs.edit().putLong("checked", System.currentTimeMillis()).apply()
+            } catch (_: Throwable) {
+                // no network now: tried again on the next start
+            }
+        }.start()
     }
 
     fun ytdlpVersion(): String = try {

@@ -3,6 +3,115 @@ qualities; the app's engine (crates/android) makes the choices of them and
 downloads, as the Windows program does with yt-dlp's -J answer."""
 
 import json
+import os
+import sys
+
+# ------------------------------------------------------------ a newer yt-dlp
+# Sites change often and yt-dlp follows them: the app keeps the newest one
+# (from yt-dlp's own releases, checked against their SHA2-256SUMS) in its
+# files, and it is used before the one the app came with.
+
+def _fresh_name(tag):
+    # a new name for each version: the one in use is never written over
+    return "yt-dlp-" + tag + ".zip"
+
+
+def use_fresh(folder):
+    """Put the newer yt-dlp (when there is one) first: before any import.
+    Older copies (not in use: this runs at the start) are removed."""
+    try:
+        tag = open(os.path.join(folder, "yt-dlp.version")).read().strip()
+    except Exception:
+        return
+    name = _fresh_name(tag)
+    for f in os.listdir(folder):
+        if f.startswith("yt-dlp-") and f != name:
+            try:
+                os.remove(os.path.join(folder, f))
+            except Exception:
+                pass
+    p = os.path.join(folder, name)
+    if os.path.isfile(p) and p not in sys.path:
+        sys.path.insert(0, p)
+
+
+def _builtin_version():
+    try:
+        from importlib.metadata import version as v
+
+        return v("yt-dlp")
+    except Exception:
+        return ""
+
+
+def update_ytdlp(folder):
+    """Fetch yt-dlp's newest release into `folder` when it is newer than
+    what the app has. Returns the version fetched, "" when nothing new."""
+    import hashlib
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    import certifi
+
+    ctx = ssl.create_default_context(cafile=certifi.where())
+
+    def get(u):
+        req = urllib.request.Request(u, headers={"User-Agent": "Ezoo-Download"})
+        with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+            return r.read(), r.geturl()
+
+    os.makedirs(folder, exist_ok=True)
+    vfile = os.path.join(folder, "yt-dlp.version")
+    have = ""
+    if os.path.isfile(vfile):
+        have = open(vfile).read().strip()
+        if not os.path.isfile(os.path.join(folder, _fresh_name(have))):
+            have = ""
+    # the latest release: where its address goes names its version
+    class _Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    stay = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), _Stay)
+    try:
+        r = stay.open(urllib.request.Request("https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS",
+                                             headers={"User-Agent": "Ezoo-Download"}), timeout=60)
+        where = r.geturl()
+    except urllib.error.HTTPError as e:
+        where = e.headers.get("Location", "")
+    # .../releases/download/2026.11.23/SHA2-256SUMS
+    parts = where.split("/")
+    tag = parts[-2] if len(parts) >= 2 else ""
+    # versions are dates (2026.11.30): compared as numbers
+    def key(x):
+        try:
+            return tuple(int(n) for n in x.split("."))
+        except Exception:
+            return (0,)
+    if key(tag) == (0,) or key(tag) <= max(key(have), key(_builtin_version())):
+        return ""
+    base = "https://github.com/yt-dlp/yt-dlp/releases/download/" + tag + "/"
+    sums, _ = get(base + "SHA2-256SUMS")
+    want = ""
+    for line in sums.decode().splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == "yt-dlp":
+            want = parts[0].lower()
+    if not want:
+        return ""
+    data, _ = get(base + "yt-dlp")
+    if hashlib.sha256(data).hexdigest() != want:
+        return ""
+    # used from the next start (the one in use stays as it is)
+    tmp = os.path.join(folder, _fresh_name(tag) + ".part")
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, os.path.join(folder, _fresh_name(tag)))
+    with open(vfile + ".part", "w") as f:
+        f.write(tag)
+    os.replace(vfile + ".part", vfile)
+    return tag
 
 
 def info(url, cache_dir):
@@ -102,3 +211,32 @@ def playlist(url, cache_dir):
             continue
         entries.append({"url": u, "title": e.get("title") or "", "duration": e.get("duration") or 0})
     return json.dumps({"title": info.get("title") or "playlist", "entries": entries})
+
+
+def embed_cover(path, url):
+    """Put the video's picture into its MP3 (the cover players show).
+    Returns "" when done, else why not."""
+    import ssl
+    import urllib.request
+
+    import certifi
+    from mutagen.id3 import APIC, ID3, ID3NoHeaderError
+
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
+        data = r.read(8 << 20)
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        mime = "image/png"
+    elif data[:3] == b"\xff\xd8\xff":
+        mime = "image/jpeg"
+    else:
+        return "not a JPEG or PNG picture"
+    try:
+        tags = ID3(path)
+    except ID3NoHeaderError:
+        tags = ID3()
+    tags.delall("APIC")
+    tags.add(APIC(encoding=3, mime=mime, type=3, desc="Cover", data=data))
+    tags.save(path, v2_version=3)
+    return ""

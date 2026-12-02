@@ -543,10 +543,12 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
                 onNewTab?.invoke(link!!) ?: go(link!!)
                 return false
             }
-            // a window opened by a tap on a button (a sign-in with another
-            // account, say): a real new page, tied to this one
+            // a window opened by a tap on a button, where pop-ups are let
+            // through (the protection off for the site): a real new page,
+            // tied to this one (a sign-in with another account). Elsewhere
+            // it is stopped, as most such windows are ads.
             val popup = onPopup
-            if (isUserGesture && popup != null) {
+            if (isUserGesture && free && popup != null) {
                 val t = popup()
                 (resultMsg.obj as WebView.WebViewTransport).webView = t.web
                 resultMsg.sendToTarget()
@@ -625,8 +627,16 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
     /** What the page plays: videos, sounds, streams. */
     private fun sniff(u: String, frame: String?) {
         val path = u.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
-        val ext = path.substringAfterLast('.', "")
-        if (ext !in SNIFF) return
+        var ext = path.substringAfterLast('.', "")
+        if (ext !in SNIFF) {
+            // streams whose address hides it (…/master?format=m3u8, …/hls/playlist)
+            val low = u.lowercase(Locale.ROOT)
+            ext = when {
+                low.contains(".m3u8") || low.contains("format=m3u8") || low.contains("=hls") || path.endsWith("/hls/playlist") -> "m3u8"
+                low.contains(".mpd") || low.contains("format=mpd") -> "mpd"
+                else -> return
+            }
+        }
         // a stream's small pieces, or YouTube's (its page is the video)
         if (u.contains("googlevideo.com") || u.contains("/seg-") || u.contains("range=")) return
         val referer = frame ?: pageUrl

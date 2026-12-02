@@ -39,6 +39,15 @@ object Engine {
     /** Change them (null dir: as it is). Null when saved, else why not. */
     external fun setSettings(dir: String?, categoryFolders: Boolean, connections: Int, maxActive: Int): String?
 
+    /** The speed limit for all downloads (KB/s; 0: none). Null when saved. */
+    external fun setSpeedLimit(kb: Int): String?
+
+    /** A torrent's files: JSON [{index, path, size, done, selected}] ([] until known). */
+    external fun torrentFiles(id: Long): String
+
+    /** The torrent's files to get ("1,3"; empty: all). */
+    external fun torrentSelect(id: Long, select: String)
+
     /** The folder a file of this name goes to with the settings now. */
     external fun folderFor(name: String): String
 

@@ -46,6 +46,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -142,6 +148,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hooks()
+        // saving into the phone's folders: asked at the start; back with
+        // it, what failed for want of it starts again
+        Storage.check(this)
+        Storage.retryDenied(this)
         visible = true
     }
 
@@ -181,7 +191,7 @@ class MainActivity : ComponentActivity() {
 
     private fun askWhatIsNeeded() {
         val want = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT <= 28) want += Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT <= 29) want += Manifest.permission.WRITE_EXTERNAL_STORAGE
         if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.POST_NOTIFICATIONS
         val missing = want.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) askPermissions.launch(missing.toTypedArray())
@@ -323,6 +333,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
 
     SupportDialog()
     WhatsNewDialog()
+    StorageDialog(LocalContext.current)
 
     adding?.let { a ->
         AddSheet(
@@ -341,7 +352,8 @@ private fun BottomBar(page: Page, onPick: (Page) -> Unit) {
     Column(Modifier.fillMaxWidth().background(Ui.Card)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ui.Line))
         Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().height(72.dp),
+            // in the browser: a slim bar (icons only), the page gets the room
+            Modifier.fillMaxWidth().navigationBarsPadding().height(if (page == Page.Browser) 46.dp else 72.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -352,8 +364,12 @@ private fun BottomBar(page: Page, onPick: (Page) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Text(p.icon, fontSize = 22.sp)
-                    Text(L.t(p.label), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on) Ui.Violet else Ui.Muted)
+                    if (page == Page.Browser) {
+                        Text(p.icon, fontSize = 19.sp, modifier = Modifier.alpha(if (on) 1f else 0.55f))
+                    } else {
+                        Text(p.icon, fontSize = 22.sp)
+                        Text(L.t(p.label), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (on) Ui.Violet else Ui.Muted)
+                    }
                 }
             }
         }
@@ -391,6 +407,8 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
+    // the finished ones off the list at once: 1 = the list only, 2 = with their files
+    var clearDone by remember { mutableStateOf(0) }
     val ctx = LocalContext.current
     BackHandler(enabled = searching) { searching = false; query = "" }
 
@@ -419,9 +437,33 @@ private fun DownloadsScreen(list: List<Download>, torrentsOnly: Boolean, onSetti
                         DownloadService.start(ctx)
                     })
                     DropdownMenuItem(text = { Text(L.t("pause_all")) }, onClick = { menu = false; Engine.pauseAll() })
+                    DropdownMenuItem(text = { Text(L.t("clear_done")) }, onClick = { menu = false; clearDone = 1 })
+                    DropdownMenuItem(text = { Text(L.t("clear_done_files"), color = Ui.Red) }, onClick = { menu = false; clearDone = 2 })
                     DropdownMenuItem(text = { Text(L.t("nav_settings")) }, onClick = { menu = false; onSettings() })
                 }
             }
+        }
+        if (clearDone != 0) {
+            val done = list.filter { it.completed && (!torrentsOnly || it.torrent) }
+            val files = clearDone == 2
+            AlertDialog(
+                onDismissRequest = { clearDone = 0 },
+                containerColor = Ui.Card,
+                title = { Text(if (files) L.t("clear_done_files") else L.t("clear_done"), color = Ui.Ink, fontWeight = FontWeight.ExtraBold) },
+                text = {
+                    Text(
+                        if (done.isEmpty()) L.t("clear_done_none") else L.t(if (files) "clear_done_files_q" else "clear_done_q", done.size),
+                        color = Ui.Label,
+                    )
+                },
+                confirmButton = {
+                    if (done.isNotEmpty()) TextButton(onClick = {
+                        done.forEach { Engine.remove(it.id, files) }
+                        clearDone = 0
+                    }) { Text(L.t("clear"), color = Ui.Red, fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = { TextButton(onClick = { clearDone = 0 }) { Text(L.t("cancel"), color = Ui.Muted) } },
+            )
         }
         if (WifiOnly.blocked) {
             Text(
@@ -517,6 +559,7 @@ private fun statusText(d: Download): String = d.clip?.let { "✂ $it · " }.orEm
     WifiOnly.waits(d) -> "📶 " + L.t("wifi_waiting") + if (d.done > 0) " · " + Format.progressLine(d.done, d.total, 0, null) else ""
     d.waiting -> L.t("st_waiting_net")
     d.completed -> "${L.t("st_done")} · ${Format.size(d.total ?: d.done)} · ${kindName(d.category)}"
+    Storage.deniedError(d) -> "📁 " + L.t("storage_failed")
     d.failed -> L.t("st_failed") + " · " + (d.error ?: "")
     d.status == "Downloading" && d.torrent ->
         listOfNotNull(L.t("nav_torrent"), L.t("sources", d.connections).takeIf { d.connections > 0 }, Format.speed(d.speed).takeIf { d.speed > 0 })
@@ -536,6 +579,9 @@ private fun statusText(d: Download): String = d.clip?.let { "✂ $it · " }.orEm
 private fun DownloadRow(d: Download) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    // a torrent's files: which ones to get
+    var files by remember { mutableStateOf(false) }
+    if (files) TorrentFilesDialog(d.id) { files = false }
     fun open() {
         val i = Files.openIntent(ctx, d.path)
         if (i == null) {
@@ -549,6 +595,11 @@ private fun DownloadRow(d: Download) {
         }
     }
     fun resume() {
+        // failed for want of the permission to save: ask for it first
+        if (Storage.deniedError(d) && !Storage.granted(ctx)) {
+            Storage.asking = true
+            return
+        }
         if (WifiOnly.blocked) {
             Toast.makeText(ctx, L.t("wifi_banner"), Toast.LENGTH_SHORT).show()
             WifiOnly.hold(d.id)
@@ -625,6 +676,7 @@ private fun DownloadRow(d: Download) {
                 menu = false
                 if (!FileActions.share(ctx, d.path)) Toast.makeText(ctx, L.t("file_missing"), Toast.LENGTH_SHORT).show()
             })
+            if (d.torrent && !d.completed) DropdownMenuItem(text = { Text(L.t("torrent_files")) }, onClick = { menu = false; files = true })
             DropdownMenuItem(text = { Text(L.t("remove")) }, onClick = { menu = false; Engine.remove(d.id, false) })
             DropdownMenuItem(text = { Text(L.t("remove_file"), color = Ui.Red) }, onClick = { menu = false; Engine.remove(d.id, true) })
         }
@@ -748,7 +800,22 @@ private fun SettingsScreen(onShield: () -> Unit, onAbout: () -> Unit, onHistory:
             }
             FloatingCard()
             Choices("⚡", L.t("conn_per_file"), listOf(1, 2, 4, 8, 16, 32), st.optInt("connections", 8), { "$it" }) { save(conn = it) }
-            Choices("⬇️", L.t("at_once"), listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), { if (it == 0) L.t("no_limit") else "$it" }) { save(max = it) }
+            // 1: one after the other, each starting when the one before is done
+            Choices("⬇️", L.t("at_once"), listOf(1, 2, 3, 5, 0), st.optInt("maxActive", 0), {
+                when (it) { 0 -> L.t("no_limit"); 1 -> L.t("one_by_one"); else -> "$it" }
+            }) { save(max = it) }
+            // all downloads together, at most this fast (KB/s)
+            Choices("🐢", L.t("speed_limit"), listOf(0, 128, 256, 512, 1024, 2048, 5120), st.optInt("speedLimit", 0), {
+                when {
+                    it == 0 -> L.t("no_limit")
+                    it >= 1024 -> L.t("per_second", "${it / 1024} MB")
+                    else -> L.t("per_second", "$it KB")
+                }
+            }) {
+                val err = Engine.setSpeedLimit(it)
+                if (err != null) Toast.makeText(ctx, L.t("not_saved", err), Toast.LENGTH_LONG).show()
+                st = Folders.settings()
+            }
             Box(Modifier.clickable(onClick = onHistory)) {
                 SettingCard("🕘", L.t("history"), L.t("history_sub", Web.history.size) + if (L.rtl) " ‹" else " ›")
             }
@@ -1025,3 +1092,78 @@ private fun FloatingCard() {
 /** A shared link to open in the browser (a web page, not a file). */
 const val EXTRA_BROWSE = "com.ezoo.download.BROWSE"
 private const val BROWSE = "browse:"
+
+/** A torrent's files: the ones to get (the others are not saved). */
+@Composable
+private fun TorrentFilesDialog(id: Long, onDone: () -> Unit) {
+    data class TFile(val index: Int, val path: String, val size: Long, val done: Long)
+    var list by remember { mutableStateOf<List<TFile>?>(null) }
+    val chosen = remember { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
+    LaunchedEffect(id) {
+        // a magnet link: its file list comes a moment after it starts
+        repeat(30) {
+            val a = try { org.json.JSONArray(Engine.torrentFiles(id)) } catch (_: Exception) { org.json.JSONArray() }
+            if (a.length() > 0) {
+                list = List(a.length()) { i ->
+                    val o = a.getJSONObject(i)
+                    chosen[o.getInt("index")] = o.optBoolean("selected", true)
+                    TFile(o.getInt("index"), o.optString("path"), o.optLong("size"), o.optLong("done"))
+                }
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+        list = emptyList()
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        containerColor = Ui.Card,
+        title = { Text(L.t("torrent_files"), color = Ui.Ink, fontWeight = FontWeight.ExtraBold) },
+        text = {
+            val l = list
+            when {
+                l == null -> Text(L.t("torrent_files_wait"), color = Ui.Muted)
+                l.isEmpty() -> Text(L.t("torrent_files_none"), color = Ui.Muted)
+                else -> Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text(L.t("select_all"), color = Ui.Violet, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { l.forEach { chosen[it.index] = true } })
+                        Text(L.t("select_none"), color = Ui.Violet, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { l.forEach { chosen[it.index] = false } })
+                    }
+                    LazyColumn(Modifier.heightIn(max = 380.dp).padding(top = 6.dp)) {
+                        items(l, key = { it.index }) { f ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { chosen[f.index] = chosen[f.index] != true }.padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = chosen[f.index] == true,
+                                    onCheckedChange = { chosen[f.index] = it },
+                                    colors = CheckboxDefaults.colors(checkedColor = Ui.Violet),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.path.substringAfterLast('/'), color = Ui.Ink, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        Format.size(f.size) + if (f.done > 0) " · ${(f.done * 100 / f.size.coerceAtLeast(1))}%" else "",
+                                        color = Ui.Muted, fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val l = list
+            TextButton(onClick = {
+                if (!l.isNullOrEmpty()) {
+                    val on = l.filter { chosen[it.index] == true }.map { it.index }
+                    // all of them: no choice kept (new files of it come too)
+                    Engine.torrentSelect(id, if (on.size == l.size || on.isEmpty()) "" else on.joinToString(","))
+                }
+                onDone()
+            }) { Text(L.t("done"), color = Ui.Violet, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDone) { Text(L.t("cancel"), color = Ui.Muted) } },
+    )
+}

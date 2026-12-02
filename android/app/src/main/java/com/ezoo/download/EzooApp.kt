@@ -29,6 +29,8 @@ class EzooApp : Application() {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
         } catch (_: Throwable) {
         }
+        // the newest yt-dlp (sites change often): used first, and looked for once a day
+        Video.freshTool(this)
         val data = File(filesDir, "data")
         engineError = try {
             Engine.init(data.absolutePath, downloadRoot().absolutePath, applicationInfo.nativeLibraryDir)

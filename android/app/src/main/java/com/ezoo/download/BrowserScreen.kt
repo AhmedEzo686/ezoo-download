@@ -284,7 +284,7 @@ fun BrowserScreen(tabs: Tabs, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
         // moving around: back, forward, the start page, the pages, the menu
         Box(Modifier.fillMaxWidth().height(1.dp).background(if (priv) PrivateSoft else Ui.Line))
         Row(
-            Modifier.fillMaxWidth().height(54.dp).background(barBg),
+            Modifier.fillMaxWidth().height(46.dp).background(barBg),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -330,10 +330,10 @@ fun BrowserScreen(tabs: Tabs, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
 @Composable
 private fun ToolButton(glyph: String, enabled: Boolean, ink: Color, onClick: () -> Unit) {
     Box(
-        Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
+        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(glyph, color = if (enabled) ink else ink.copy(alpha = 0.3f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(glyph, color = if (enabled) ink else ink.copy(alpha = 0.3f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
 

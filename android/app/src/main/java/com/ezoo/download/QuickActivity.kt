@@ -37,6 +37,8 @@ class QuickActivity : ComponentActivity() {
             return
         }
         before = ids()
+        // the floating icon at once (turning while the link is read)
+        Bubble.wait(this)
         setContent {
             EzooTheme {
                 AddSheet(
@@ -77,11 +79,14 @@ class QuickActivity : ComponentActivity() {
         if (added.isNotEmpty()) {
             if (Bubble.allowed(this)) Bubble.show(this, added)
             else Toast.makeText(this, L.t("dl_started"), Toast.LENGTH_SHORT).show()
+        } else {
+            Bubble.cancelWait()
         }
         finish()
     }
 
     private fun openApp() {
+        Bubble.cancelWait()
         val l = link
         val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (l != null) i.setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, l)

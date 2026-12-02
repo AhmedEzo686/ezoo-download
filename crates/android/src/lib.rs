@@ -500,6 +500,8 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_settings<'l>(mut env
         "categoryFolders": s.category_folders,
         "connections": s.connections,
         "maxActive": s.max_active,
+        // KB/s, 0: no limit
+        "speedLimit": if s.speed_limit_on { s.speed_limit_kb } else { 0 },
     });
     jtext(&mut env, &out.to_string())
 }
@@ -646,4 +648,46 @@ pub extern "system" fn Java_com_ezoo_download_engine_Engine_updateProgress(_env:
     } else {
         (d.saturating_mul(1000) / t).min(1000) as jint
     }
+}
+
+/// The speed limit for all downloads (KB/s; 0: none). Null when saved.
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_setSpeedLimit<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, kb: jint) -> jstring {
+    let Some(m) = mgr() else { return jtext(&mut env, "the engine is not running") };
+    let mut s = m.settings();
+    if kb > 0 {
+        s.speed_limit_kb = kb as u64;
+        s.speed_limit_on = true;
+    } else {
+        s.speed_limit_on = false;
+    }
+    match m.set_settings(s) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => jtext(&mut env, &format!("{e:#}")),
+    }
+}
+
+/// A torrent's files (JSON [{index, path, size, done, selected}]); [] until
+/// it has its details (a magnet link: a moment after it starts).
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_torrentFiles<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, id: jlong) -> jstring {
+    let Some(m) = mgr() else { return jtext(&mut env, "[]") };
+    let files: Vec<serde_json::Value> = m
+        .torrent_live(id as u64)
+        .map(|l| {
+            l.files
+                .iter()
+                .map(|f| json!({ "index": f.index, "path": f.path.to_string_lossy(), "size": f.size, "done": f.done, "selected": f.selected }))
+                .collect()
+        })
+        .unwrap_or_default();
+    jtext(&mut env, &serde_json::Value::Array(files).to_string())
+}
+
+/// The torrent's files to get ("1,3"; empty: all), while it runs too.
+#[no_mangle]
+pub extern "system" fn Java_com_ezoo_download_engine_Engine_torrentSelect<'l>(mut env: JNIEnv<'l>, _this: JObject<'l>, id: jlong, select: JString<'l>) {
+    let Some(m) = mgr() else { return };
+    let s = text(&mut env, &select);
+    m.set_torrent_files(id as u64, s);
 }
