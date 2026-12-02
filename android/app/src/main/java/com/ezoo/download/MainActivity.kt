@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun linkOf(i: Intent?): String? {
+        i?.getStringExtra(EXTRA_BROWSE)?.let { return BROWSE + it }
         val data = i?.data
         @Suppress("DEPRECATION")
         val stream = i?.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
@@ -240,8 +241,15 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     }
     LaunchedEffect(shared) {
         if (shared != null) {
-            adding = Adding(shared, false, locked = true)
-            page = Page.Downloads
+            if (shared.startsWith(BROWSE)) {
+                // a web page: opened in the browser, where its files are
+                adding = null
+                page = Page.Browser
+                browser.current.open(shared.removePrefix(BROWSE))
+            } else {
+                adding = Adding(shared, false, locked = true)
+                page = Page.Downloads
+            }
             onSharedTaken()
         }
     }
@@ -315,7 +323,14 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
 
     SupportDialog()
 
-    adding?.let { a -> AddSheet(first = a, onClose = { adding = null }, onPlaylist = { playlist = it; page = Page.Downloads }) }
+    adding?.let { a ->
+        AddSheet(
+            first = a,
+            onClose = { adding = null },
+            onPlaylist = { playlist = it; page = Page.Downloads },
+            onBrowse = { link -> adding = null; page = Page.Browser; browser.current.open(link) },
+        )
+    }
     // a playlist's videos and quality (full screen)
     playlist?.let { p -> PlaylistScreen(p, onClose = { playlist = null }) }
 }
@@ -1005,3 +1020,7 @@ private fun FloatingCard() {
         }
     }
 }
+
+/** A shared link to open in the browser (a web page, not a file). */
+const val EXTRA_BROWSE = "com.ezoo.download.BROWSE"
+private const val BROWSE = "browse:"

@@ -74,13 +74,22 @@ private sealed class Found {
     data object LookingPlaylist : Found()
     data class Playlist(val info: PlaylistInfo) : Found()
     data class Problem(val text: String) : Found()
+
+    /** A web page (no file, no video): its files are tapped in the browser. */
+    data class WebPage(val url: String) : Found()
 }
 
 private val CONNECTIONS = listOf(1, 2, 4, 8, 16, 32)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> Unit = {}, onOpenApp: (() -> Unit)? = null) {
+fun AddSheet(
+    first: Adding,
+    onClose: () -> Unit,
+    onPlaylist: (PlaylistInfo) -> Unit = {},
+    onOpenApp: (() -> Unit)? = null,
+    onBrowse: ((String) -> Unit)? = null,
+) {
     // a playlist link: the whole list (true) or its one video
     var whole by remember(first) { mutableStateOf(true) }
     val ctx = LocalContext.current
@@ -128,7 +137,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
             found = Found.File("", null, "General")
             return@LaunchedEffect
         }
-        val asVideo = suspend {
+        suspend fun asVideo(page: Boolean = false) {
             found = Found.LookingVideo
             val r = withContext(Dispatchers.IO) { Video.look(ctx, url) }
             found = r.fold(
@@ -145,6 +154,8 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
                     if (same && first.media.isNotEmpty()) {
                         picked = "media:0"
                         Found.Problem(L.t("no_qualities_media"))
+                    } else if (page && onBrowse != null) {
+                        Found.WebPage(url)
                     } else {
                         Found.Problem(L.t("no_video", it.message))
                     }
@@ -170,7 +181,7 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
         val o = withContext(Dispatchers.IO) { JSONObject(Engine.probe(url)) }
         when {
             o.has("error") -> found = Found.Problem(o.getString("error"))
-            o.optBoolean("page") -> asVideo()
+            o.optBoolean("page") -> asVideo(page = true)
             else -> {
                 val n = o.optString("name")
                 if (!nameEdited) name = n
@@ -312,6 +323,15 @@ fun AddSheet(first: Adding, onClose: () -> Unit, onPlaylist: (PlaylistInfo) -> U
                     }
                 }
                 is Found.Problem -> Text(f.text, color = Ui.Red, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+                is Found.WebPage -> {
+                    Text("🌐 " + L.t("web_page"), color = Ui.Ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp))
+                    Text(L.t("web_page_sub"), color = Ui.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    Box(
+                        Modifier.padding(top = 12.dp).fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp)).background(Ui.Gradient)
+                            .clickable { onBrowse?.invoke(f.url) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(L.t("open_in_browser"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+                }
                 is Found.Video -> {
                     VideoChoices(f.page, picked) { picked = it }
                     if (f.page.photos.isEmpty() && f.page.duration > 1) {

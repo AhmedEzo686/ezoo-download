@@ -44,6 +44,10 @@ class QuickActivity : ComponentActivity() {
                     onClose = { done() },
                     onPlaylist = { openApp() },
                     onOpenApp = { openApp() },
+                    onBrowse = { link ->
+                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_BROWSE, link))
+                        finish()
+                    },
                 )
             }
         }
