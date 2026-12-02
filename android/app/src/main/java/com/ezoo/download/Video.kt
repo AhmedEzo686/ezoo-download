@@ -41,6 +41,31 @@ object Video {
         return SITES.any { host == it || host.endsWith(".$it") }
     }
 
+    /**
+     * The address is of one video or post (not a site's home page, a
+     * profile, a search…): where a page's "download" button makes sense.
+     */
+    fun looksLikeVideo(url: String): Boolean {
+        val u = try {
+            java.net.URI(url.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        val host = u.host?.lowercase() ?: return false
+        val path = (u.path ?: "").lowercase()
+        val query = u.rawQuery ?: ""
+        fun on(site: String) = host == site || host.endsWith(".$site")
+        return when {
+            on("youtube.com") -> path.startsWith("/watch") && query.contains("v=") || path.startsWith("/shorts/") || path.startsWith("/live/")
+            on("youtu.be") -> path.length > 1
+            on("tiktok.com") -> path.contains("/video/") || path.contains("/photo/") || host.startsWith("vm.") || host.startsWith("vt.")
+            on("facebook.com") || on("fb.watch") -> path.contains("/videos/") || path.contains("/reel") || path.startsWith("/watch") && query.contains("v=") || on("fb.watch") || path.contains("/share/")
+            on("instagram.com") -> path.startsWith("/reel") || path.startsWith("/p/") || path.startsWith("/tv/")
+            on("x.com") || on("twitter.com") -> path.contains("/status/")
+            else -> path.trim('/').isNotEmpty()
+        }
+    }
+
     /** The qualities of a page. Slow (seconds): never on the main thread. */
     fun look(ctx: Context, page: String): Result<VideoPage> = try {
         val cache = File(ctx.cacheDir, "yt-dlp").apply { mkdirs() }

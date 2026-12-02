@@ -233,24 +233,29 @@ fun BrowserScreen(tabs: Tabs, onShieldSettings: () -> Unit, onAdd: (Adding) -> U
                 if (priv) PrivateStart(b, tabs.privates.size) { tabs.closeAll(true) } else StartPage(b)
             }
 
-            // what the page has to download
+            // what the page has to download: a small round button, only when
+            // there is something (a video page, or files the page loaded)
             val files = b.media.size
             if (b.url.isNotEmpty() && !b.home && (files > 0 || b.isVideoPage())) {
-                Row(
+                Box(
                     Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(18.dp)
-                        .shadow(10.dp, RoundedCornerShape(18.dp), ambientColor = Ui.Violet, spotColor = Ui.Violet)
-                        .clip(RoundedCornerShape(18.dp))
+                        .padding(14.dp)
+                        .size(52.dp)
+                        .shadow(8.dp, RoundedCornerShape(26.dp), ambientColor = Ui.Violet, spotColor = Ui.Violet)
+                        .clip(RoundedCornerShape(26.dp))
                         .background(Ui.Gradient)
-                        .clickable { onAdd(b.videoSheet()) }
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .clickable { onAdd(b.videoSheet()) },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        if (b.isVideoPage()) L.t("dl_video") else if (files == 1) L.t("file_on_page") else L.t("files_on_page", files),
-                        color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
-                    )
+                    Text("⬇", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
+                    if (files > 0 && !b.isVideoPage()) {
+                        Text(
+                            "$files", color = Ui.Violet, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp,
+                            modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(9.dp)).background(Color.White)
+                                .padding(horizontal = 5.dp),
+                        )
+                    }
                 }
             }
 

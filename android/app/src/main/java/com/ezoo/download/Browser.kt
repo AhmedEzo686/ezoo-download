@@ -106,12 +106,10 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            // as on a phone: the page at its own size (not shrunk to fit
-            // what sticks out); as on a computer: the whole page fits
-            loadWithOverviewMode = false
+            // the page as the phone's browser shows it: its own width, and a
+            // page made only for computers fits the screen
+            loadWithOverviewMode = true
             useWideViewPort = true
-            // a wide page's text grows to be readable, as in a phone's browser
-            layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
@@ -199,7 +197,6 @@ class Browser(private val activity: Activity, val incognito: Boolean, private va
         if (want == desktop && web.settings.userAgentString == (if (want) desktopAgent else phoneAgent)) return false
         desktop = want
         web.settings.userAgentString = if (want) desktopAgent else phoneAgent
-        web.settings.loadWithOverviewMode = want
         return true
     }
 
@@ -437,33 +434,14 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
             }
         }
 
-        /**
-         * The page's width. On a phone: a page made only for computers (no
-         * phone size given) starts shrunk to fit, as in a phone's browser. On
-         * a computer: a page that would take the phone's size gets a
-         * computer's width, and the whole of it fits the screen.
-         */
+        /** As on a computer: a page made to take the phone's width gets a computer's width. */
         override fun onPageCommitVisible(view: WebView, url: String) {
-            if (!url.startsWith("http")) return
-            val px = view.width / view.resources.displayMetrics.density
-            if (px <= 0f) return
-            val js = if (desktop) {
+            if (!desktop || !url.startsWith("http")) return
+            view.evaluateJavascript(
                 "(function(){var m=document.querySelector('meta[name=viewport]');" +
-                    "if(!m)return 0;m.setAttribute('content','width=980');return 1})()"
-            } else {
-                "(function(){return document.querySelector('meta[name=viewport]')?1:0})()"
-            }
-            view.evaluateJavascript(js) { r ->
-                val wide = 980f
-                if ((desktop && r == "1") || (!desktop && r == "0")) {
-                    view.postDelayed({
-                        try {
-                            view.zoomBy((px / wide).coerceIn(0.25f, 1f))
-                        } catch (_: Exception) {
-                        }
-                    }, 150)
-                }
-            }
+                    "if(m)m.setAttribute('content','width=1024');})()",
+                null,
+            )
         }
 
         override fun onPageFinished(view: WebView, url: String) {
@@ -602,7 +580,8 @@ try{new MutationObserver(later).observe(document.documentElement,{childList:true
     }
 
     /** The page is a video page (yt-dlp knows the site). */
-    fun isVideoPage(): Boolean = Video.isVideoSite(url) && (Uri.parse(url).path ?: "/").length > 1
+    /** The page shows one video (not a site's home, a profile, a search…). */
+    fun isVideoPage(): Boolean = Video.isVideoSite(url) && Video.looksLikeVideo(url)
 
     /** The add sheet for this page's video and files. */
     fun videoSheet(): Adding = Adding(
