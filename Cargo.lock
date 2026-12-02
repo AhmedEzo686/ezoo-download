@@ -1824,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "ezoo-android"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "adblock",
  "anyhow",
@@ -1837,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "ezoo-host"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "ring",
  "serde_json",
@@ -6869,7 +6869,7 @@ dependencies = [
 
 [[package]]
 name = "swiftget"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "anyhow",
  "arboard",
@@ -6895,7 +6895,7 @@ dependencies = [
 
 [[package]]
 name = "swiftget-engine"
-version = "1.0.13"
+version = "1.0.14"
 dependencies = [
  "aes",
  "anyhow",

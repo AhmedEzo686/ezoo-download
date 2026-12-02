@@ -322,6 +322,7 @@ private fun Shell(shared: String?, onSharedTaken: () -> Unit) {
     }
 
     SupportDialog()
+    WhatsNewDialog()
 
     adding?.let { a ->
         AddSheet(
