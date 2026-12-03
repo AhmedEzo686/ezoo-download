@@ -4,7 +4,7 @@
 // links, Tip of the day and Refresh download address.
 
 import { Button, LineEdit, SpinBox, ComboBox, ListView, TextEdit, ScrollView, AboutSlint, Slider } from "std-widgets.slint";
-import { Cols, PairRow, LinkRow, QueueRow, DownloadRow, Theme, ThemedWindow, TypeIcon, BigTypeIcon, HeaderCell, Cell, Glyph, HRow, CheckBox } from "common.slint";
+import { Cols, PairRow, LinkRow, QueueRow, DownloadRow, Theme, ThemedWindow, TypeIcon, BigTypeIcon, HeaderCell, Cell, Glyph, HRow, CheckBox, LinkChecks } from "common.slint";
 
 // ------------------------------------------------------------------ small parts
 
@@ -1606,6 +1606,23 @@ export component GrabberDialog inherits ThemedWindow {
             background: Theme.panel;
             border-width: 1px;
             border-color: Theme.line;
+            // the list for the keyboard (Space checks a file) and for screen
+            // readers (NVDA…), drawn as nothing; 23px: the border and the header
+            LinkChecks {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                label: root.title;
+                rows: root.links;
+                row-height: 22px;
+                top: 23px;
+                scroll: links-lv.content-y;
+                shown-height: links-lv.visible-height;
+                toggle(i) => {
+                    root.toggle(i);
+                }
+            }
             VerticalLayout {
                 padding: 1px;
                 Rectangle {
@@ -1634,8 +1651,10 @@ export component GrabberDialog inherits ThemedWindow {
                         }
                     }
                 }
-                ListView {
+                links-lv := ListView {
                     vertical-stretch: 1;
+                    // screen readers use the list under it
+                    accessible-role: none;
                     for l[i] in root.links: Rectangle {
                         height: 22px;
                         background: la.has-hover ? Theme.hover : transparent;
@@ -3247,6 +3266,23 @@ export component TorrentDialog inherits ThemedWindow {
             background: Theme.panel;
             border-width: 1px;
             border-color: Theme.line;
+            // the list for the keyboard (Space checks a file) and for screen
+            // readers (NVDA…), drawn as nothing; 23px: the border and the header
+            LinkChecks {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                label: root.title;
+                rows: root.files;
+                row-height: 24px;
+                top: 23px;
+                scroll: files-lv.content-y;
+                shown-height: files-lv.visible-height;
+                toggle(i) => {
+                    root.toggle(i);
+                }
+            }
             VerticalLayout {
                 padding: 1px;
                 Rectangle {
@@ -3267,8 +3303,10 @@ export component TorrentDialog inherits ThemedWindow {
                         }
                     }
                 }
-                ListView {
+                files-lv := ListView {
                     vertical-stretch: 1;
+                    // screen readers use the list under it
+                    accessible-role: none;
                     for f[i] in root.files: Rectangle {
                         height: 24px;
                         background: fa.has-hover ? Theme.hover : transparent;
@@ -3496,6 +3534,23 @@ export component PlaylistDialog inherits ThemedWindow {
             background: Theme.panel;
             border-width: 1px;
             border-color: Theme.line;
+            // the list for the keyboard (Space checks a file) and for screen
+            // readers (NVDA…), drawn as nothing; 23px: the border and the header
+            LinkChecks {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                label: root.title;
+                rows: root.entries;
+                row-height: 24px;
+                top: 23px;
+                scroll: entries-lv.content-y;
+                shown-height: entries-lv.visible-height;
+                toggle(i) => {
+                    root.toggle(i);
+                }
+            }
             VerticalLayout {
                 padding: 1px;
                 Rectangle {
@@ -3531,8 +3586,10 @@ export component PlaylistDialog inherits ThemedWindow {
                         }
                     }
                 }
-                ListView {
+                entries-lv := ListView {
                     vertical-stretch: 1;
+                    // screen readers use the list under it
+                    accessible-role: none;
                     for e[i] in root.entries: Rectangle {
                         height: 24px;
                         background: ea.has-hover ? Theme.hover : transparent;

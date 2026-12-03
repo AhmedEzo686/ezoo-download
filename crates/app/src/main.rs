@@ -1132,8 +1132,8 @@ fn wire_main(ui: &Ui) {
             let next = match (step, at) {
                 (s, _) if s <= -2 => 0,
                 (s, _) if s >= 2 => order.len() - 1,
-                (s, None) if s < 0 => 0,
-                (_, None) => order.len() - 1,
+                // nothing selected yet: Up or Down starts at the first row
+                (_, None) => 0,
                 (s, Some(i)) => (i as i64 + s as i64).clamp(0, order.len() as i64 - 1) as usize,
             };
             row_clicked(&ui, order[next], false, shift);
@@ -3867,6 +3867,8 @@ fn row_of(v: &DownloadView, sel: bool) -> DownloadRow {
         last_try: fmt_time(v.finished_at.or(v.last_try).unwrap_or(v.added_at)).into(),
         description: description.into(),
         state: state_of(v.status),
+        // screen readers: the state in words ("45.20%" alone does not say paused)
+        state_text: t(v.status.label()).into(),
         added: fmt_time(v.added_at).into(),
         sel,
         save_to: v.save_path.parent().map(|p| p.display().to_string()).unwrap_or_default().into(),
@@ -4033,6 +4035,10 @@ pub(crate) fn refresh(ui: &Ui) {
         ui.sel.borrow_mut().ids.clear();
     }
     w.set_selected_state(sel_state);
+    // screen readers (NVDA) follow the selected download
+    let sel = w.get_selected_id();
+    let current = (0..ui.rows.row_count()).find(|i| ui.rows.row_data(*i).is_some_and(|r| r.id == sel && sel >= 0));
+    w.set_current_row(current.map_or(-1, |i| i as i32));
 
     let running = views.iter().filter(|v| v.status.is_running()).count();
     let speed: f64 = views.iter().map(|v| v.speed).sum();

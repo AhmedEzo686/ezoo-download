@@ -3,7 +3,7 @@
 // queue tree, detailed list, one progress window per download. Nine themes.
 
 import { Button, LineEdit, SpinBox, ComboBox, ListView, TabWidget, TextEdit, Palette } from "std-widgets.slint";
-import { ToolTip, DownloadRow, QueueRow, SegView, TFileRow, TPeerRow, PieceRun, Cols, ColDef, CatRow, PairRow, LinkRow, Theme, ThemedWindow, CaptionButton, P, Icon, G, TypeIcon, BigTypeIcon, ToolBtn, ToolSeparator, TreeItem, HeaderCell, Cell, MenuEntry, MenuSep, MenuLabel, Glyph, HRow, CheckBox } from "common.slint";
+import { ToolTip, DownloadRow, QueueRow, SegView, TFileRow, TPeerRow, PieceRun, Cols, ColDef, CatRow, PairRow, LinkRow, Theme, ThemedWindow, CaptionButton, P, Icon, G, TypeIcon, BigTypeIcon, ToolBtn, ToolSeparator, TreeItem, HeaderCell, Cell, MenuEntry, MenuSep, MenuLabel, Glyph, HRow, CheckBox, KeyList } from "common.slint";
 export { DownloadRow, QueueRow, SegView, Cols, ColDef, CatRow, PairRow, LinkRow, Theme }
 export { BrowserRow } from "dialogs.slint";
 export { ConfirmDialog, ColumnsDialog, CategoryDialog, FindDialog, PropertiesDialog, DuplicateDialog, CountdownDialog, SchedulerDialog, GrabberDialog, TipDialog, RefreshDialog, SettingsDialog, PlaylistDialog, TorrentDialog, BrowserDialog, AboutDialog, UpdateDialog, WhatsNewDialog, SupportDialog, ClipDialog } from "dialogs.slint";
@@ -576,6 +576,8 @@ export component MainWindow inherits ThemedWindow {
     preferred-height: 500px;
     min-width: 700px;
     min-height: 380px;
+    // the keyboard starts in the download list
+    forward-focus: list-keys;
 
     in property <[DownloadRow]> rows;
     in property <[QueueRow]> queues;
@@ -668,6 +670,130 @@ export component MainWindow inherits ThemedWindow {
     callback row-action(int, string);
     // the keyboard: the next / earlier row (-1 / 1), the first / last (-2 / 2)
     callback move-selection(int, bool);
+
+    // ---- screen readers (NVDA…). Nothing here is drawn.
+    // the place in `rows` of the selected download (selected-id), -1: none
+    in property <int> current-row: -1;
+    // as high as a row of the list (DownloadItem)
+    property <length> row-h: Theme.depth ? max(40px, 34px * Theme.font-scale) : max(24px, 24px * Theme.font-scale);
+    pure function a11y-join(a: string, b: string) -> string {
+        return a == "" ? b : b == "" ? a : a + ", " + b;
+    }
+    // what a reader says about a download after its name
+    pure function row-says(r: DownloadRow) -> string {
+        return root.a11y-join(root.a11y-join(root.a11y-join(root.a11y-join(root.a11y-join(
+            r.state-text, r.status != r.state-text ? r.status : ""),
+            r.size != "" ? @tr("Size") + ": " + r.size : ""),
+            r.speed != "" ? @tr("Transfer rate") + ": " + r.speed : ""),
+            r.eta != "" ? @tr("Time left") + ": " + r.eta : ""),
+            r.description);
+    }
+    // the list scrolls to the selected download (moved with the keyboard)
+    function show-current() {
+        if (root.current-row < 0) {
+            return;
+        }
+        if (root.current-row * root.row-h + lv.content-y < 0) {
+            lv.content-y = -root.current-row * root.row-h;
+        } else if ((root.current-row + 1) * root.row-h + lv.content-y > lv.visible-height) {
+            lv.content-y = lv.visible-height - (root.current-row + 1) * root.row-h;
+        }
+    }
+    // the sidebar with the keyboard: the group (0 All Downloads, 1 Unfinished,
+    // 2 Finished, 3 Queues) and the item in it (-1: the group itself)
+    in-out property <int> tree-group: 0;
+    in-out property <int> tree-sub: -1;
+    pure function tree-open(g: int) -> bool {
+        return g == 0 ? root.open-all : g == 1 ? root.open-unf : g == 2 ? root.open-fin : root.open-queues;
+    }
+    // how many items of a group show under it
+    pure function tree-shown(g: int) -> int {
+        return !root.tree-open(g) ? 0 : g == 3 ? root.queues.length : root.categories.length;
+    }
+    // the place of an item among all the items that show (from 0)
+    pure function tree-pos(g: int, s: int) -> int {
+        return g + (g > 0 ? root.tree-shown(0) : 0) + (g > 1 ? root.tree-shown(1) : 0) + (g > 2 ? root.tree-shown(2) : 0)
+            + (s >= 0 && s < root.tree-shown(g) ? s + 1 : 0);
+    }
+    property <int> tree-index: root.tree-pos(root.tree-group, root.tree-sub);
+    property <int> tree-count: 4 + root.tree-shown(0) + root.tree-shown(1) + root.tree-shown(2) + root.tree-shown(3);
+    // as high as a TreeItem
+    property <length> tree-item-h: Theme.depth ? 30px : 23px;
+    function tree-toggle(g: int) {
+        if (g == 0) {
+            root.open-all = !root.open-all;
+        } else if (g == 1) {
+            root.open-unf = !root.open-unf;
+        } else if (g == 2) {
+            root.open-fin = !root.open-fin;
+        } else {
+            root.open-queues = !root.open-queues;
+        }
+    }
+    // go to an item and show its downloads, as a click on it does
+    function tree-go(g: int, s: int) {
+        root.tree-group = g;
+        root.tree-sub = s >= 0 && s < root.tree-shown(g) ? s : -1;
+        if (g == 3 && root.tree-sub < 0) {
+            return;
+        }
+        if (g == 0) {
+            root.view = root.tree-sub < 0 ? "all" : "cat:" + root.categories[root.tree-sub].name;
+        } else if (g == 1) {
+            root.view = root.tree-sub < 0 ? "unfinished" : "unf:" + root.categories[root.tree-sub].name;
+        } else if (g == 2) {
+            root.view = root.tree-sub < 0 ? "finished" : "fin:" + root.categories[root.tree-sub].name;
+        } else {
+            root.view = "queue:" + root.queues[root.tree-sub].id;
+        }
+        root.view-changed(root.view);
+    }
+    function tree-down() {
+        if (root.tree-sub + 1 < root.tree-shown(root.tree-group)) {
+            root.tree-go(root.tree-group, root.tree-sub + 1);
+        } else if (root.tree-group < 3) {
+            root.tree-go(root.tree-group + 1, -1);
+        }
+    }
+    function tree-up() {
+        if (root.tree-sub >= 0) {
+            root.tree-go(root.tree-group, root.tree-sub - 1);
+        } else if (root.tree-group > 0) {
+            root.tree-go(root.tree-group - 1, root.tree-shown(root.tree-group - 1) - 1);
+        }
+    }
+    // Right (Arabic: Left): open the group, then go into it
+    function tree-in() {
+        if (root.tree-sub >= 0) {
+            return;
+        }
+        if (!root.tree-open(root.tree-group)) {
+            root.tree-toggle(root.tree-group);
+        } else if (root.tree-shown(root.tree-group) > 0) {
+            root.tree-go(root.tree-group, 0);
+        }
+    }
+    // Left (Arabic: Right): back to the group, then close it
+    function tree-out() {
+        if (root.tree-sub >= 0) {
+            root.tree-go(root.tree-group, -1);
+        } else if (root.tree-open(root.tree-group)) {
+            root.tree-toggle(root.tree-group);
+        }
+    }
+    // the sidebar gets the keyboard: from the item that is shown
+    function tree-sync() {
+        if (root.view == "all") {
+            root.tree-group = 0;
+            root.tree-sub = -1;
+        } else if (root.view == "unfinished") {
+            root.tree-group = 1;
+            root.tree-sub = -1;
+        } else if (root.view == "finished") {
+            root.tree-group = 2;
+            root.tree-sub = -1;
+        }
+    }
     callback show-shortcuts();
     callback row-to-queue(int, int);
     callback open-download-folder();
@@ -1303,6 +1429,8 @@ export component MainWindow inherits ThemedWindow {
         image-fit: cover;
     }
     keys := FocusScope {
+        // Tab goes to the lists and boxes themselves (this one is the whole window)
+        focus-on-tab-navigation: false;
         key-pressed(event) => {
             if (event.modifiers.control && (event.text == "a" || event.text == "A" || event.text == "ش")) {
                 root.select-all();
@@ -1323,18 +1451,27 @@ export component MainWindow inherits ThemedWindow {
             }
             if (event.text == Key.UpArrow) {
                 root.move-selection(-1, event.modifiers.shift);
+                root.show-current();
                 return accept;
             }
             if (event.text == Key.DownArrow) {
                 root.move-selection(1, event.modifiers.shift);
+                root.show-current();
                 return accept;
             }
             if (event.text == Key.Home) {
                 root.move-selection(-2, event.modifiers.shift);
+                root.show-current();
                 return accept;
             }
             if (event.text == Key.End) {
                 root.move-selection(2, event.modifiers.shift);
+                root.show-current();
+                return accept;
+            }
+            // the menu key or Shift+F10: the download's right-click menu
+            if ((event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift)) && root.selected-id >= 0 && root.native-menu) {
+                root.row-menu(root.selected-id);
                 return accept;
             }
             // F2: rename / move the file
@@ -1556,6 +1693,7 @@ export component MainWindow inherits ThemedWindow {
                         LineEdit {
                             width: 96px;
                             placeholder-text: @tr("Filter the list…");
+                            accessible-label: @tr("Filter the list…");
                             text <=> root.search;
                             edited(t) => {
                                 root.search-changed();
@@ -1599,136 +1737,231 @@ export component MainWindow inherits ThemedWindow {
                                 color: Theme.text;
                             }
                         }
-                        Flickable {
+                        // the sidebar with the keyboard (Up / Down, Right / Left open and
+                        // close a group) and for screen readers (NVDA…)
+                        tree-keys := FocusScope {
                             vertical-stretch: 1;
-                            VerticalLayout {
-                                alignment: start;
-                                CtxTreeItem {
-                                    text: @tr("All Downloads");
-                                    icon: "folder";
-                                    bold: true;
-                                    expandable: true;
-                                    expanded: root.open-all;
-                                    count: root.count-all;
-                                    selected: root.view == "all";
-                                    clicked => {
-                                        root.view = "all";
-                                        root.view-changed(root.view);
-                                    }
-                                    toggle => {
-                                        root.open-all = !root.open-all;
-                                    }
-                                    builtin: true;
-                                    chosen(a) => {
-                                        root.category-menu("", a);
-                                    }
+                            focus-on-click: false;
+                            accessible-role: list;
+                            accessible-label: @tr("Categories");
+                            accessible-delegate-focus: root.tree-index;
+                            accessible-item-count: root.tree-count;
+                            focus-gained(reason) => {
+                                root.tree-sync();
+                            }
+                            // it scrolls to the item (a reader skips items scrolled away)
+                            function show-item() {
+                                if (root.tree-index * root.tree-item-h + tree-flick.content-y < 0) {
+                                    tree-flick.content-y = -root.tree-index * root.tree-item-h;
+                                } else if ((root.tree-index + 1) * root.tree-item-h + tree-flick.content-y > tree-flick.height) {
+                                    tree-flick.content-y = tree-flick.height - (root.tree-index + 1) * root.tree-item-h;
                                 }
-                                if root.open-all: VerticalLayout {
-                                    for c in root.categories: CtxTreeItem {
-                                        text: c.label;
-                                        icon: c.kind;
-                                        indent: 1;
-                                        count: c.count;
-                                        target: c.name;
-                                        builtin: c.builtin;
-                                        selected: root.view == "cat:" + c.name;
+                            }
+                            key-pressed(event) => {
+                                if (event.modifiers.control || event.modifiers.alt) {
+                                    return reject;
+                                }
+                                if (event.text == Key.UpArrow) {
+                                    root.tree-up();
+                                    self.show-item();
+                                    return accept;
+                                }
+                                if (event.text == Key.DownArrow) {
+                                    root.tree-down();
+                                    self.show-item();
+                                    return accept;
+                                }
+                                if (event.text == Key.Home) {
+                                    root.tree-go(0, -1);
+                                    self.show-item();
+                                    return accept;
+                                }
+                                if (event.text == Key.End) {
+                                    root.tree-go(3, root.tree-shown(3) - 1);
+                                    self.show-item();
+                                    return accept;
+                                }
+                                if (event.text == (Theme.rtl ? Key.LeftArrow : Key.RightArrow)) {
+                                    root.tree-in();
+                                    self.show-item();
+                                    return accept;
+                                }
+                                if (event.text == (Theme.rtl ? Key.RightArrow : Key.LeftArrow)) {
+                                    root.tree-out();
+                                    self.show-item();
+                                    return accept;
+                                }
+                                // Enter / Space: a group opens or closes, a queue opens its settings
+                                if (event.text == Key.Return || event.text == " ") {
+                                    if (root.tree-sub < 0) {
+                                        root.tree-toggle(root.tree-group);
+                                    } else if (root.tree-group == 3 && root.tree-sub < root.queues.length) {
+                                        root.edit-queue(root.queues[root.tree-sub].id);
+                                    }
+                                    return accept;
+                                }
+                                // never the keys of the download list here (Delete would remove a download)
+                                if (event.text == Key.Delete || event.text == Key.F2) {
+                                    return accept;
+                                }
+                                reject
+                            }
+                            tree-flick := Flickable {
+                                width: parent.width;
+                                height: parent.height;
+                                VerticalLayout {
+                                    alignment: start;
+                                    CtxTreeItem {
+                                        text: @tr("All Downloads");
+                                        icon: "folder";
+                                        bold: true;
+                                        expandable: true;
+                                        expanded: root.open-all;
+                                        count: root.count-all;
+                                        selected: root.view == "all";
+                                        a11y-index: root.tree-pos(0, -1);
                                         clicked => {
-                                            root.view = "cat:" + c.name;
-                                            root.view-changed(root.view);
-                                        }
-                                        chosen(a) => {
-                                            root.category-menu(c.name, a);
-                                        }
-                                    }
-                                }
-                                TreeItem {
-                                    text: @tr("Unfinished");
-                                    icon: "unfinished";
-                                    expandable: true;
-                                    expanded: root.open-unf;
-                                    count: root.count-unfinished;
-                                    selected: root.view == "unfinished";
-                                    clicked => {
-                                        root.view = "unfinished";
-                                        root.view-changed(root.view);
-                                    }
-                                    toggle => {
-                                        root.open-unf = !root.open-unf;
-                                    }
-                                }
-                                if root.open-unf: VerticalLayout {
-                                    for c in root.categories: TreeItem {
-                                        text: c.label;
-                                        icon: c.kind;
-                                        indent: 1;
-                                        count: c.unfinished;
-                                        selected: root.view == "unf:" + c.name;
-                                        clicked => {
-                                            root.view = "unf:" + c.name;
-                                            root.view-changed(root.view);
-                                        }
-                                    }
-                                }
-                                TreeItem {
-                                    text: @tr("Finished");
-                                    icon: "finished";
-                                    expandable: true;
-                                    expanded: root.open-fin;
-                                    count: root.count-finished;
-                                    selected: root.view == "finished";
-                                    clicked => {
-                                        root.view = "finished";
-                                        root.view-changed(root.view);
-                                    }
-                                    toggle => {
-                                        root.open-fin = !root.open-fin;
-                                    }
-                                }
-                                if root.open-fin: VerticalLayout {
-                                    for c in root.categories: TreeItem {
-                                        text: c.label;
-                                        icon: c.kind;
-                                        indent: 1;
-                                        count: c.finished;
-                                        selected: root.view == "fin:" + c.name;
-                                        clicked => {
-                                            root.view = "fin:" + c.name;
-                                            root.view-changed(root.view);
-                                        }
-                                    }
-                                }
-                                TreeItem {
-                                    text: @tr("Queues");
-                                    icon: "folder";
-                                    bold: true;
-                                    expandable: true;
-                                    expanded: root.open-queues;
-                                    toggle => {
-                                        root.open-queues = !root.open-queues;
-                                    }
-                                    clicked => {
-                                        root.open-queues = !root.open-queues;
-                                    }
-                                }
-                                if root.open-queues: VerticalLayout {
-                                    for q in root.queues: CtxTreeItem {
-                                        is-queue: true;
-                                        builtin: q.id == 1;
-                                        target: q.name;
-                                        text: q.running ? @tr("{} (running)", q.name) : q.name;
-                                        icon: "queue";
-                                        indent: 1;
-                                        count: q.count > 0 ? q.count : "";
-                                        selected: root.view == "queue:" + q.id;
-                                        clicked => {
-                                            root.view = "queue:" + q.id;
+                                            root.tree-group = 0;
+                                            root.tree-sub = -1;
+                                            root.view = "all";
                                             root.view-changed(root.view);
                                         }
                                         toggle => {
-                                            root.edit-queue(q.id);
+                                            root.open-all = !root.open-all;
                                         }
+                                        builtin: true;
                                         chosen(a) => {
-                                            root.queue-menu-action(q.id, a);
+                                            root.category-menu("", a);
+                                        }
+                                    }
+                                    if root.open-all: VerticalLayout {
+                                        for c[ci] in root.categories: CtxTreeItem {
+                                            text: c.label;
+                                            icon: c.kind;
+                                            indent: 1;
+                                            count: c.count;
+                                            a11y-index: root.tree-pos(0, ci);
+                                            target: c.name;
+                                            builtin: c.builtin;
+                                            selected: root.view == "cat:" + c.name;
+                                            clicked => {
+                                                root.tree-group = 0;
+                                                root.tree-sub = ci;
+                                                root.view = "cat:" + c.name;
+                                                root.view-changed(root.view);
+                                            }
+                                            chosen(a) => {
+                                                root.category-menu(c.name, a);
+                                            }
+                                        }
+                                    }
+                                    TreeItem {
+                                        text: @tr("Unfinished");
+                                        icon: "unfinished";
+                                        expandable: true;
+                                        expanded: root.open-unf;
+                                        count: root.count-unfinished;
+                                        selected: root.view == "unfinished";
+                                        a11y-index: root.tree-pos(1, -1);
+                                        clicked => {
+                                            root.tree-group = 1;
+                                            root.tree-sub = -1;
+                                            root.view = "unfinished";
+                                            root.view-changed(root.view);
+                                        }
+                                        toggle => {
+                                            root.open-unf = !root.open-unf;
+                                        }
+                                    }
+                                    if root.open-unf: VerticalLayout {
+                                        for c[ci] in root.categories: TreeItem {
+                                            text: c.label;
+                                            icon: c.kind;
+                                            indent: 1;
+                                            count: c.unfinished;
+                                            a11y-index: root.tree-pos(1, ci);
+                                            selected: root.view == "unf:" + c.name;
+                                            clicked => {
+                                                root.tree-group = 1;
+                                                root.tree-sub = ci;
+                                                root.view = "unf:" + c.name;
+                                                root.view-changed(root.view);
+                                            }
+                                        }
+                                    }
+                                    TreeItem {
+                                        text: @tr("Finished");
+                                        icon: "finished";
+                                        expandable: true;
+                                        expanded: root.open-fin;
+                                        count: root.count-finished;
+                                        selected: root.view == "finished";
+                                        a11y-index: root.tree-pos(2, -1);
+                                        clicked => {
+                                            root.tree-group = 2;
+                                            root.tree-sub = -1;
+                                            root.view = "finished";
+                                            root.view-changed(root.view);
+                                        }
+                                        toggle => {
+                                            root.open-fin = !root.open-fin;
+                                        }
+                                    }
+                                    if root.open-fin: VerticalLayout {
+                                        for c[ci] in root.categories: TreeItem {
+                                            text: c.label;
+                                            icon: c.kind;
+                                            indent: 1;
+                                            count: c.finished;
+                                            a11y-index: root.tree-pos(2, ci);
+                                            selected: root.view == "fin:" + c.name;
+                                            clicked => {
+                                                root.tree-group = 2;
+                                                root.tree-sub = ci;
+                                                root.view = "fin:" + c.name;
+                                                root.view-changed(root.view);
+                                            }
+                                        }
+                                    }
+                                    TreeItem {
+                                        text: @tr("Queues");
+                                        icon: "folder";
+                                        bold: true;
+                                        expandable: true;
+                                        expanded: root.open-queues;
+                                        a11y-index: root.tree-pos(3, -1);
+                                        toggle => {
+                                            root.open-queues = !root.open-queues;
+                                        }
+                                        clicked => {
+                                            root.tree-group = 3;
+                                            root.tree-sub = -1;
+                                            root.open-queues = !root.open-queues;
+                                        }
+                                    }
+                                    if root.open-queues: VerticalLayout {
+                                        for q[qi] in root.queues: CtxTreeItem {
+                                            is-queue: true;
+                                            builtin: q.id == 1;
+                                            target: q.name;
+                                            text: q.running ? @tr("{} (running)", q.name) : q.name;
+                                            icon: "queue";
+                                            indent: 1;
+                                            count: q.count > 0 ? q.count : "";
+                                            selected: root.view == "queue:" + q.id;
+                                            a11y-index: root.tree-pos(3, qi);
+                                            clicked => {
+                                                root.tree-group = 3;
+                                                root.tree-sub = qi;
+                                                root.view = "queue:" + q.id;
+                                                root.view-changed(root.view);
+                                            }
+                                            toggle => {
+                                                root.edit-queue(q.id);
+                                            }
+                                            chosen(a) => {
+                                                root.queue-menu-action(q.id, a);
+                                            }
                                         }
                                     }
                                 }
@@ -1762,6 +1995,38 @@ export component MainWindow inherits ThemedWindow {
                     background: Theme.panel;
                     border-width: 1px;
                     border-color: Theme.line;
+                    // the list for the keyboard and screen readers (NVDA…): under
+                    // the drawn rows, drawn as nothing. The keys go on to `keys`.
+                    list-keys := KeyList {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        handle-keys: false;
+                        label: @tr("Downloads");
+                        count: root.rows.length;
+                        current: root.current-row;
+                        accessible-description: root.rows.length > 0 ? "" : root.search != "" ? @tr("Nothing matches “{}”.", root.search) : @tr("No downloads here.\nClick “Add URL”, copy a link, or download something in your browser.");
+                        // one per download, where its row is drawn (a row scrolled
+                        // away stays at the edge: a reader skips what is not shown).
+                        // 25px: the border and the header above the rows
+                        for r[i] in root.rows: Rectangle {
+                            x: 0;
+                            y: max(25px, min(25px + lv.visible-height - root.row-h, 25px + lv.content-y + i * root.row-h));
+                            width: list-keys.width;
+                            height: root.row-h;
+                            accessible-role: list-item;
+                            accessible-label: r.name;
+                            accessible-description: root.row-says(r);
+                            accessible-item-selectable: true;
+                            accessible-item-selected: r.sel;
+                            // from 0; the reader takes "of N" from the list
+                            accessible-item-index: i;
+                            accessible-action-default => {
+                                root.row-activated(r.id);
+                            }
+                        }
+                    }
                     VerticalLayout {
                         padding: 1px;
                         Rectangle {
@@ -1814,6 +2079,8 @@ export component MainWindow inherits ThemedWindow {
                         }
                         lv := ListView {
                             vertical-stretch: 1;
+                            // screen readers use list-keys (the rows are drawn only while they show)
+                            accessible-role: none;
                             // Arabic: wide columns start at the right edge, so
                             // the list first shows its right side
                             property <length> rtl-start: Theme.rtl ? min(0px, self.visible-width - self.content-width) : 0px;
@@ -1839,7 +2106,7 @@ export component MainWindow inherits ThemedWindow {
                                 }
                                 pick(ctrl, shift) => {
                                     root.row-clicked(r.id, ctrl, shift);
-                                    keys.focus();
+                                    list-keys.focus();
                                 }
                                 right-pick => {
                                     root.row-right(r.id);
