@@ -4,7 +4,7 @@
 // links, Tip of the day and Refresh download address.
 
 import { Button, LineEdit, SpinBox, ComboBox, ListView, TextEdit, ScrollView, AboutSlint, Slider } from "std-widgets.slint";
-import { Cols, PairRow, LinkRow, QueueRow, DownloadRow, Theme, ThemedWindow, TypeIcon, BigTypeIcon, HeaderCell, Cell, Glyph, HRow, CheckBox } from "common.slint";
+import { Cols, PairRow, LinkRow, QueueRow, DownloadRow, ZipRow, Theme, ThemedWindow, TypeIcon, BigTypeIcon, HeaderCell, Cell, Glyph, HRow, CheckBox } from "common.slint";
 
 // ------------------------------------------------------------------ small parts
 
@@ -293,6 +293,20 @@ export component ColumnsDialog inherits ThemedWindow {
                 root.cols.parent = self.checked;
             }
         }
+        CheckBox {
+            text: @tr("Download duration");
+            checked: root.cols.duration;
+            toggled => {
+                root.cols.duration = self.checked;
+            }
+        }
+        CheckBox {
+            text: @tr("Average speed");
+            checked: root.cols.avgspeed;
+            toggled => {
+                root.cols.avgspeed = self.checked;
+            }
+        }
         HRow {
             spacing: 8px;
             padding-top: 8px;
@@ -316,6 +330,177 @@ export component ColumnsDialog inherits ThemedWindow {
                 text: @tr("Cancel");
                 clicked => {
                     root.cancel();
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ View > Statistics
+
+export component StatisticsDialog inherits ThemedWindow {
+    // set for a moment so the window comes in front of the browser
+    in property <bool> front;
+    always-on-top: root.front;
+    title: @tr("Statistics");
+    preferred-width: 560px;
+    in property <string> totals;
+    in property <[PairRow]> host-rows;
+    in property <[PairRow]> category-rows;
+    callback reset();
+    callback cancel();
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Label {
+            text: root.totals;
+        }
+        Label {
+            text: @tr("By site:");
+        }
+        PairList {
+            height: 150px;
+            rows: root.host-rows;
+            head-a: @tr("Site");
+            head-b: @tr("Downloaded");
+            width-b: 130px;
+            head-c: @tr("Done / failed");
+            width-c: 130px;
+        }
+        Label {
+            text: @tr("By category:");
+        }
+        PairList {
+            height: 120px;
+            rows: root.category-rows;
+            head-a: @tr("Category");
+            head-b: @tr("Downloaded");
+            width-b: 130px;
+            head-c: @tr("Done / failed");
+            width-c: 130px;
+        }
+        HRow {
+            spacing: 8px;
+            padding-top: 8px;
+            Button {
+                text: @tr("Reset");
+                clicked => {
+                    root.reset();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Close");
+                primary: true;
+                clicked => {
+                    root.cancel();
+                }
+            }
+        }
+        Text {
+            text: @tr("These numbers stay on this computer.");
+            color: Theme.muted;
+            font-size: 12px * Theme.font-scale;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ extract files from a downloaded zip
+
+export component ZipDialog inherits ThemedWindow {
+    // set for a moment so the window comes in front of the browser
+    in property <bool> front;
+    always-on-top: root.front;
+    title: @tr("Extract files from {}", root.file-name);
+    preferred-width: 600px;
+    in property <string> file-name;
+    in property <string> dest;
+    in property <[ZipRow]> rows;
+    in property <string> message;
+    callback toggle(int, bool);
+    callback extract();
+    callback cancel();
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Label {
+            text: @tr("Into: {}", root.dest);
+        }
+        Label {
+            text: @tr("Files in the archive:");
+        }
+        Rectangle {
+            height: 220px;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 1px;
+                Rectangle {
+                    height: 22px;
+                    background: @linear-gradient(180deg, Theme.header-top 0%, Theme.header-bottom 100%);
+                    HRow {
+                        HeaderCell {
+                            text: @tr("File");
+                            horizontal-stretch: 1;
+                        }
+                        HeaderCell {
+                            text: @tr("Size");
+                            width: 120px;
+                        }
+                    }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for r[i] in root.rows: Rectangle {
+                        height: 24px;
+                        HRow {
+                            spacing: 6px;
+                            padding-left: Theme.rtl ? 0px : 6px;
+                            padding-right: Theme.rtl ? 6px : 0px;
+                            CheckBox {
+                                checked: r.checked;
+                                toggled => {
+                                    root.toggle(i, self.checked);
+                                }
+                            }
+                            Cell {
+                                text: r.name;
+                                horizontal-stretch: 1;
+                            }
+                            Cell {
+                                text: r.size;
+                                width: 114px;
+                                horizontal-alignment: Theme.rtl ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.message != "": Label {
+            text: root.message;
+            color: Theme.err;
+        }
+        HRow {
+            spacing: 8px;
+            padding-top: 8px;
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Cancel");
+                clicked => {
+                    root.cancel();
+                }
+            }
+            Button {
+                text: @tr("Extract");
+                primary: true;
+                clicked => {
+                    root.extract();
                 }
             }
         }
@@ -538,6 +723,7 @@ export component PropertiesDialog inherits ThemedWindow {
     in-out property <string> referer;
     in-out property <string> description;
     in-out property <string> checksum;
+    in-out property <string> mirrors;
     in-out property <bool> use-login;
     in-out property <string> user;
     in-out property <string> password;
@@ -680,6 +866,20 @@ export component PropertiesDialog inherits ThemedWindow {
                 row: 4;
                 placeholder-text: @tr("MD5 / SHA-1 / SHA-256 (optional)");
                 text <=> root.checksum;
+            }
+            Label {
+                col: Theme.rtl ? 1 : 0;
+                row: 5;
+                text: @tr("Mirrors");
+            }
+            TextEdit {
+                col: Theme.rtl ? 0 : 1;
+                row: 5;
+                min-height: 58px;
+                font-size: 12px * Theme.font-scale;
+                placeholder-text: @tr("Other addresses of the same file, one per line (optional)");
+                text <=> root.mirrors;
+                enabled: !root.done;
             }
         }
         CheckBox {
@@ -2049,6 +2249,13 @@ export component SettingsDialog inherits ThemedWindow {
     in-out property <int> server-current: -1;
     in-out property <string> server-host;
     in-out property <int> server-conns: 2;
+    in-out property <string> server-user-agent;
+    in-out property <string> server-headers;
+    // 0 as in Options, 1 no proxy, 2 this proxy
+    in-out property <int> server-proxy-kind: 0;
+    in-out property <string> server-proxy;
+    in-out property <string> server-proxy-user;
+    in-out property <string> server-proxy-pass;
     in-out property <bool> quota-on;
     in-out property <int> quota-mb;
     in-out property <int> quota-hours;
@@ -2060,6 +2267,10 @@ export component SettingsDialog inherits ThemedWindow {
     in-out property <string> proxy-user;
     in-out property <string> proxy-password;
     in-out property <string> proxy-bypass;
+    // aria2 RPC (for AriaNg and other aria2 tools), this computer only
+    in-out property <bool> aria2-on;
+    in-out property <int> aria2-port: 6800;
+    in-out property <string> aria2-secret;
     // Debrid account: host links are resolved through it before downloading
     in-out property <int> debrid-provider;
     in-out property <string> debrid-token;
@@ -2101,6 +2312,7 @@ export component SettingsDialog inherits ThemedWindow {
     callback default-exts();
     callback server-add();
     callback server-remove();
+    callback server-pick(int);
     callback login-add();
     callback login-remove();
     callback login-pick(int);
@@ -2726,7 +2938,7 @@ export component SettingsDialog inherits ThemedWindow {
                         }
                     }
                     Section {
-                        text: @tr("Exceptions: servers with their own number of connections");
+                        text: @tr("Site rules: a server's own connections, name, headers and proxy");
                     }
                     PairList {
                         height: 110px;
@@ -2735,6 +2947,9 @@ export component SettingsDialog inherits ThemedWindow {
                         head-a: @tr("Server");
                         head-b: @tr("Connections");
                         width-b: 110px;
+                        picked(i) => {
+                            root.server-pick(i);
+                        }
                     }
                     HRow {
                         spacing: 6px;
@@ -2761,6 +2976,60 @@ export component SettingsDialog inherits ThemedWindow {
                             clicked => {
                                 root.server-remove();
                             }
+                        }
+                    }
+                    HRow {
+                        spacing: 6px;
+                        Label {
+                            text: @tr("User-Agent");
+                            width: 86px;
+                        }
+                        LineEdit {
+                            text <=> root.server-user-agent;
+                            placeholder-text: @tr("this site only (blank = as in Options)");
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HRow {
+                        spacing: 6px;
+                        Label {
+                            text: @tr("Headers");
+                            width: 86px;
+                        }
+                        LineEdit {
+                            text <=> root.server-headers;
+                            placeholder-text: @tr("X-One: 1; X-Two: 2");
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HRow {
+                        spacing: 6px;
+                        Label {
+                            text: @tr("Proxy");
+                            width: 86px;
+                        }
+                        ComboBox {
+                            width: 150px;
+                            model: [@tr("As in Options"), @tr("No proxy"), @tr("This proxy:")];
+                            current-index <=> root.server-proxy-kind;
+                        }
+                        LineEdit {
+                            text <=> root.server-proxy;
+                            placeholder-text: @tr("host:port or URL");
+                            enabled: root.server-proxy-kind == 2;
+                            horizontal-stretch: 1;
+                        }
+                        LineEdit {
+                            text <=> root.server-proxy-user;
+                            placeholder-text: @tr("user");
+                            width: 100px;
+                            enabled: root.server-proxy-kind == 2;
+                        }
+                        LineEdit {
+                            text <=> root.server-proxy-pass;
+                            placeholder-text: @tr("password");
+                            width: 100px;
+                            enabled: root.server-proxy-kind == 2;
                         }
                     }
                     Section {
@@ -2893,6 +3162,45 @@ export component SettingsDialog inherits ThemedWindow {
                     }
                     Hint {
                         text: @tr("Addresses separated by spaces. SOCKS proxies: use the system settings.");
+                    }
+                    Section {
+                        text: @tr("aria2 RPC (for AriaNg and other aria2 tools)");
+                    }
+                    CheckBox {
+                        text: @tr("Let aria2 programs add downloads here (this computer only)");
+                        checked <=> root.aria2-on;
+                    }
+                    GridLayout {
+                        spacing: 8px;
+                        Label {
+                            col: Theme.rtl ? 1 : 0;
+                            row: 0;
+                            text: @tr("Port");
+                        }
+                        SpinBox {
+                            col: Theme.rtl ? 0 : 1;
+                            row: 0;
+                            width: 120px;
+                            minimum: 1024;
+                            maximum: 65535;
+                            value <=> root.aria2-port;
+                            enabled: root.aria2-on;
+                        }
+                        Label {
+                            col: Theme.rtl ? 1 : 0;
+                            row: 1;
+                            text: @tr("Secret");
+                        }
+                        LineEdit {
+                            col: Theme.rtl ? 0 : 1;
+                            row: 1;
+                            text <=> root.aria2-secret;
+                            placeholder-text: @tr("blank = made for you");
+                            enabled: root.aria2-on;
+                        }
+                    }
+                    Hint {
+                        text: @tr("Point AriaNg at http://127.0.0.1:<port>/jsonrpc with token:<secret>.");
                     }
                 }
 

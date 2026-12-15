@@ -167,6 +167,18 @@ const AR: &[(&str, &str)] = &[
         "حذف كل التحميلات المكتملة من القائمة؟\n(الملفات تبقى على القرص.)",
     ),
     (
+        "Remove the {} finished downloads whose file is gone from the list?\n(The files themselves are not touched.)",
+        "إزالة {} من التحميلات المكتملة التي اختفى ملفها من القائمة؟\n(الملفات نفسها لا تُمسّ.)",
+    ),
+    ("No finished download is missing its file.", "لا يوجد تحميل مكتمل مفقود ملفه."),
+    (
+        "Downloaded: {} · Done: {} · Failed: {} · Time downloading: {}",
+        "تم تنزيل: {} · اكتمل: {} · فشل: {} · زمن التحميل: {}",
+    ),
+    ("Extracted {} files", "استُخرجت {} ملفات"),
+    ("Getting the file list…", "جارٍ جلب قائمة الملفات…"),
+    ("Extracting…", "جارٍ الاستخراج…"),
+    (
         "A short message about Ezoo Download was copied to the clipboard.\nPaste it in a chat or an e-mail to a friend.",
         "تم نسخ رسالة قصيرة عن Ezoo Download إلى الحافظة.\nالصقها في محادثة أو بريد لصديقك.",
     ),

@@ -3,10 +3,10 @@
 // queue tree, detailed list, one progress window per download. Nine themes.
 
 import { Button, LineEdit, SpinBox, ComboBox, ListView, TabWidget, TextEdit, Palette } from "std-widgets.slint";
-import { ToolTip, DownloadRow, QueueRow, SegView, TFileRow, TPeerRow, PieceRun, Cols, ColDef, CatRow, PairRow, LinkRow, Theme, ThemedWindow, CaptionButton, P, Icon, G, TypeIcon, BigTypeIcon, ToolBtn, ToolSeparator, TreeItem, HeaderCell, Cell, MenuEntry, MenuSep, MenuLabel, Glyph, HRow, CheckBox } from "common.slint";
-export { DownloadRow, QueueRow, SegView, Cols, ColDef, CatRow, PairRow, LinkRow, Theme }
+import { ToolTip, DownloadRow, QueueRow, SegView, TFileRow, TPeerRow, PieceRun, Cols, ColDef, CatRow, PairRow, LinkRow, ZipRow, Theme, ThemedWindow, CaptionButton, P, Icon, G, TypeIcon, BigTypeIcon, ToolBtn, ToolSeparator, TreeItem, HeaderCell, Cell, MenuEntry, MenuSep, MenuLabel, Glyph, HRow, CheckBox } from "common.slint";
+export { DownloadRow, QueueRow, SegView, Cols, ColDef, CatRow, PairRow, LinkRow, Theme, ZipRow }
 export { BrowserRow } from "dialogs.slint";
-export { ConfirmDialog, ColumnsDialog, CategoryDialog, FindDialog, PropertiesDialog, DuplicateDialog, CountdownDialog, SchedulerDialog, GrabberDialog, TipDialog, RefreshDialog, SettingsDialog, PlaylistDialog, TorrentDialog, BrowserDialog, AboutDialog, UpdateDialog, WhatsNewDialog, SupportDialog, ClipDialog } from "dialogs.slint";
+export { ConfirmDialog, ColumnsDialog, StatisticsDialog, ZipDialog, CategoryDialog, FindDialog, PropertiesDialog, DuplicateDialog, CountdownDialog, SchedulerDialog, GrabberDialog, TipDialog, RefreshDialog, SettingsDialog, PlaylistDialog, TorrentDialog, BrowserDialog, AboutDialog, UpdateDialog, WhatsNewDialog, SupportDialog, ClipDialog } from "dialogs.slint";
 
 component DownloadItem inherits Rectangle {
     in property <DownloadRow> data;
@@ -35,6 +35,8 @@ component DownloadItem inherits Rectangle {
     callback drag-out();
     property <bool> dragged-out;
     height: Theme.depth ? max(40px, 34px * Theme.font-scale) : max(24px, 24px * Theme.font-scale);
+    // a finished download whose file is gone looks it: dimmed whole
+    opacity: root.data.missing ? 0.55 : 1.0;
     // as wide as all the columns (the list then scrolls sideways)
     out property <length> content-w: cells.min-width;
     // wide columns: the row is wider than the list. The look and the mouse
@@ -223,6 +225,13 @@ component DownloadItem inherits Rectangle {
                     glyph: "folder";
                     clicked => {
                         root.action("folder");
+                    }
+                }
+                if root.done && root.data.ext == "zip": MenuEntry {
+                    text: @tr("Extract files…");
+                    glyph: "folder";
+                    clicked => {
+                        root.action("zipextract");
                     }
                 }
                 MenuSep { }
@@ -443,6 +452,18 @@ component DownloadItem inherits Rectangle {
                 text: "  " + root.data.parent;
                 color: Theme.muted;
             }
+            if c.key == "duration": Cell {
+                width: parent.width - 4px;
+                height: parent.height;
+                text: root.data.duration;
+                horizontal-alignment: Theme.rtl ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+            }
+            if c.key == "avgspeed": Cell {
+                width: parent.width - 4px;
+                height: parent.height;
+                text: root.data.avgspeed;
+                horizontal-alignment: Theme.rtl ? TextHorizontalAlignment.left : TextHorizontalAlignment.right;
+            }
         }
         Rectangle {
             horizontal-stretch: 1;
@@ -619,6 +640,7 @@ export component MainWindow inherits ThemedWindow {
     callback stop-all();
     callback delete(int);
     callback delete-completed();
+    callback delete-missing();
     callback open-settings(int);
     callback open-scheduler();
     callback open-limiter();
@@ -657,6 +679,8 @@ export component MainWindow inherits ThemedWindow {
         if (k == "saveto") { return @tr("Save To"); }
         if (k == "referer") { return @tr("Referer"); }
         if (k == "parent") { return @tr("Parent Web Page"); }
+        if (k == "duration") { return @tr("Download duration"); }
+        if (k == "avgspeed") { return @tr("Average speed"); }
         return k;
     }
     pure function col-sort-key(k: string) -> string {
@@ -678,6 +702,7 @@ export component MainWindow inherits ThemedWindow {
     callback toggle-categories();
     callback set-toolbar-small(bool);
     callback open-columns();
+    callback open-statistics();
     callback update-tools();
     callback check-app-update();
     callback set-all-done(int);
@@ -1041,6 +1066,12 @@ export component MainWindow inherits ThemedWindow {
                         root.delete-completed();
                     }
                 }
+                MenuEntry {
+                    text: @tr("Delete entries whose file is gone…");
+                    clicked => {
+                        root.delete-missing();
+                    }
+                }
                 MenuSep { }
                 MenuEntry {
                     text: @tr("Find…   Ctrl+F");
@@ -1296,6 +1327,12 @@ export component MainWindow inherits ThemedWindow {
                     text: @tr("Columns…");
                     clicked => {
                         root.open-columns();
+                    }
+                }
+                MenuEntry {
+                    text: @tr("Statistics…");
+                    clicked => {
+                        root.open-statistics();
                     }
                 }
                 e-view3 := MenuEntry {

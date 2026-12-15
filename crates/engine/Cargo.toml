@@ -23,7 +23,13 @@ tokio-util = "0.7"
 # native-tls-alpn: the connection says which protocol it speaks (ALPN), as
 # browsers do. Without it Cloudflare's protection refuses the program
 # (HTTP 403, "challenge") however the request itself looks
-reqwest = { version = "0.12", features = ["native-tls-alpn"] }
+# the decoding features are turned on here only so the builder calls that
+# turn them OFF always exist: another crate in the build (librqbit) can
+# switch reqwest's automatic decoding on by feature unification, and then
+# the library would decode a Content-Encoding answer itself (stripping
+# the header) - ranges and a compressed file's own name need the wire
+# bytes untouched (see build_client_family in http.rs)
+reqwest = { version = "0.12", features = ["native-tls-alpn", "gzip", "deflate", "brotli", "zstd", "socks"] }
 chrono = { version = "0.4", features = ["serde"] }
 libc = "0.2"
 directories = "5"
@@ -37,6 +43,10 @@ sha2 = "0.10"
 # yt-dlp's folder build comes as a .zip (unzip.rs)
 flate2 = "1"
 crc32fast = "1"
+# a server that sends a file compressed (Content-Encoding): undoing it
+# after the download (manager.rs); gzip/deflate come from flate2 above
+brotli = "8"
+zstd = "0.13"
 # Ed25519 check of signed updates (selfupdate.rs)
 ring = "0.17"
 # torrents (bt.rs), inside the program. Its own TLS is left out: the HTTP

@@ -5,7 +5,7 @@
 //! is not running: an always-on inhibitor would keep a laptop awake for
 //! nothing.
 
-use chrono::{Datelike, Local, NaiveDate, NaiveTime, Timelike};
+use chrono::{Datelike, Local, NaiveDate, NaiveTime};
 
 /// How near a start must be before the computer is kept awake.
 const NEAR: i64 = 12 * 60 * 60;

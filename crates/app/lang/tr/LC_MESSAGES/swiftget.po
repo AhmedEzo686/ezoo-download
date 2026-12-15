@@ -1605,3 +1605,96 @@ msgstr "Ezoo Download ücretsiz ve reklamsızdır. İşinize yarıyorsa ve geli�
 
 msgid "Hide"
 msgstr "Gizle"
+
+msgid "Download duration"
+msgstr "İndirme süresi"
+
+msgid "Average speed"
+msgstr "Ortalama hız"
+
+msgid "Delete entries whose file is gone…"
+msgstr "Dosyası kaybolan girdileri sil…"
+
+msgid "As in Options"
+msgstr "Seçeneklerdeki gibi"
+
+msgid "Site rules: a server's own connections, name, headers and proxy"
+msgstr "Site kuralları: sunucunun kendi bağlantıları, adı, başlıkları ve proxy'si"
+
+msgid "User-Agent"
+msgstr "User-Agent"
+
+msgid "Headers"
+msgstr "Başlıklar"
+
+msgid "host:port or URL"
+msgstr "host:port veya URL"
+
+msgid "this site only (blank = as in Options)"
+msgstr "yalnız bu site (boş = seçeneklerdeki gibi)"
+
+msgid "This proxy:"
+msgstr "Bu proxy:"
+
+msgid "Proxy"
+msgstr "Proxy"
+
+msgid "Site"
+msgstr "Site"
+
+msgid "Done / failed"
+msgstr "Bitti / başarısız"
+
+msgid "By site:"
+msgstr "Siteye göre:"
+
+msgid "These numbers stay on this computer."
+msgstr "Bu sayılar bu bilgisayarda kalır."
+
+msgid "By category:"
+msgstr "Kategoriye göre:"
+
+msgid "Statistics"
+msgstr "İstatistikler"
+
+msgid "Other addresses of the same file, one per line (optional)"
+msgstr "Aynı dosyanın diğer adresleri, satır başına bir tane (isteğe bağlı)"
+
+msgid "Mirrors"
+msgstr "Yansılar"
+
+msgid "Extract"
+msgstr "Çıkar"
+
+msgid "Tick at least one file"
+msgstr "En az bir dosya işaretle"
+
+msgid "Extract files…"
+msgstr "Dosyaları çıkar…"
+
+msgid "Files in the archive:"
+msgstr "Arşivdeki dosyalar:"
+
+msgid "Into: {}"
+msgstr "Şuraya: {}"
+
+msgid "Extracting…"
+msgstr "Çıkarılıyor…"
+
+msgid "Extract files from {}"
+msgstr "{} içindeki dosyaları çıkar"
+
+msgid "blank = made for you"
+msgstr "boş = senin için oluşturulur"
+
+msgid "Let aria2 programs add downloads here (this computer only)"
+msgstr "aria2 programlarının buraya indirme eklemesine izin ver (yalnızca bu bilgisayar)"
+
+msgid "Secret"
+msgstr "Gizli anahtar"
+
+msgid "aria2 RPC (for AriaNg and other aria2 tools)"
+msgstr "aria2 RPC (AriaNg ve diğer aria2 araçları için)"
+
+msgid "Point AriaNg at http://127.0.0.1:<port>/jsonrpc with token:<secret>."
+msgstr "AriaNg'i http://127.0.0.1:<port>/jsonrpc adresine token:<secret> ile yönlendir."

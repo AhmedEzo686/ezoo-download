@@ -7,6 +7,107 @@ use anyhow::{anyhow, bail, Context};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+/// Test a .zip file on disk: every entry's CRC must match what it
+/// unpacks to (stored and deflated entries, streamed - a big archive is
+/// never held whole in memory). `Ok(true)`: all checked. `Ok(false)`:
+/// the archive holds something this program can't read (another packing
+/// method, a locked entry, ZIP64 markers) and nothing was concluded.
+/// A damaged entry is an error naming it.
+pub fn verify_zip(path: &Path) -> anyhow::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).with_context(|| format!("could not open {}", path.display()))?;
+    let len = f.metadata()?.len() as usize;
+    // the end of the central directory: last "PK\5\6" within the last 64 KB
+    let tail_len = len.min(22 + 65535);
+    let tail_at = len - tail_len;
+    f.seek(SeekFrom::Start(tail_at as u64))?;
+    let mut tail = vec![0u8; tail_len];
+    f.read_exact(&mut tail).context("the archive is cut short")?;
+    let rel = (0..tail.len().saturating_sub(21))
+        .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
+        .ok_or_else(|| anyhow!("not a zip archive"))?;
+    let count = u16_at(&tail, rel + 10)? as usize;
+    let dir_size = u32_at(&tail, rel + 12)? as usize;
+    let dir_at = u32_at(&tail, rel + 16)? as usize;
+    if count == 0xFFFF || dir_at == 0xFFFF_FFFF || dir_at.checked_add(dir_size).is_none_or(|e| e > tail_at + rel) {
+        return Ok(false);
+    }
+    f.seek(SeekFrom::Start(dir_at as u64))?;
+    let mut all_tested = true;
+    let mut buf = vec![0u8; 64 * 1024];
+    for _ in 0..count {
+        let mut head = [0u8; 46];
+        f.read_exact(&mut head).context("the archive is cut short")?;
+        if u32_at(&head, 0)? != 0x0201_4b50 {
+            bail!("the archive's list is damaged");
+        }
+        let flags = u16_at(&head, 8)?;
+        let method = u16_at(&head, 10)?;
+        let crc = u32_at(&head, 16)?;
+        let packed = u32_at(&head, 20)? as u64;
+        let size = u32_at(&head, 24)? as u64;
+        let name_len = u16_at(&head, 28)? as usize;
+        let extra_len = u16_at(&head, 30)? as usize;
+        let note_len = u16_at(&head, 32)? as usize;
+        let local = u32_at(&head, 42)? as u64;
+        let mut name = vec![0u8; name_len];
+        f.read_exact(&mut name).context("the archive is cut short")?;
+        let name = String::from_utf8_lossy(&name).into_owned();
+        f.seek(SeekFrom::Current((extra_len + note_len) as i64))?;
+        // where the next entry of the list begins: reading this entry's
+        // data moves the cursor away, and it comes back here
+        let next_central = f.stream_position()?;
+        if name.ends_with('/') || name.ends_with('\\') {
+            continue;
+        }
+        if flags & 1 != 0 || !matches!(method, 0 | 8) {
+            // locked, or packed a way this program can't read: nothing
+            // can be concluded about the whole archive
+            all_tested = false;
+            continue;
+        }
+        // the file's own header, then its data
+        f.seek(SeekFrom::Start(local))?;
+        let mut lhead = [0u8; 30];
+        f.read_exact(&mut lhead).context("the archive is cut short")?;
+        if u32_at(&lhead, 0)? != 0x0403_4b50 {
+            bail!("the archive is damaged");
+        }
+        let start = local + 30 + u16_at(&lhead, 26)? as u64 + u16_at(&lhead, 28)? as u64;
+        f.seek(SeekFrom::Start(start))?;
+        let mut hasher = crc32fast::Hasher::new();
+        let mut total: u64 = 0;
+        if method == 0 {
+            let mut left = packed;
+            while left > 0 {
+                let want = (left.min(buf.len() as u64)) as usize;
+                let n = f.by_ref().take(want as u64).read(&mut buf).context("the archive is cut short")?;
+                if n == 0 {
+                    bail!("the archive is cut short");
+                }
+                hasher.update(&buf[..n]);
+                total += n as u64;
+                left -= n as u64;
+            }
+        } else {
+            let mut dec = flate2::read::DeflateDecoder::new(f.by_ref().take(packed)).take(size + 1);
+            loop {
+                let n = dec.read(&mut buf).context("a damaged file in the archive")?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                total += n as u64;
+            }
+        }
+        if total != size || hasher.finalize() != crc {
+            bail!("a damaged file in the archive: {name}");
+        }
+        f.seek(SeekFrom::Start(next_central))?;
+    }
+    Ok(all_tested)
+}
+
 fn u16_at(b: &[u8], at: usize) -> anyhow::Result<u16> {
     b.get(at..at + 2).map(|x| u16::from_le_bytes([x[0], x[1]])).ok_or_else(|| anyhow!("the archive is cut short"))
 }
@@ -17,7 +118,7 @@ fn u32_at(b: &[u8], at: usize) -> anyhow::Result<u32> {
 
 /// A name of the archive as a path inside `dest`; None for a name that
 /// leads out of it (absolute, "..", a drive).
-fn inside(dest: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn inside(dest: &Path, name: &str) -> Option<PathBuf> {
     let name = name.replace('\\', "/");
     let mut out = dest.to_path_buf();
     let mut any = false;
@@ -184,5 +285,36 @@ mod tests {
         broken[40] ^= 0xFF;
         assert!(unpack(&broken, &dest, 1 << 20).is_err(), "damaged data");
         let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn verify_zip_checks_every_entry() {
+        let dir = std::env::temp_dir().join(format!("ezoo-verify-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.zip");
+        let big = vec![7u8; 100_000];
+        let z = archive(&[("a.bin", b"program", false), ("inner/b.bin", &big, true)]);
+        std::fs::write(&path, &z).unwrap();
+        assert_eq!(verify_zip(&path).unwrap(), true, "a sound archive");
+
+        // a wrong byte in stored data: the CRC says so, naming the entry
+        let mut broken = z.clone();
+        broken[40] ^= 0xFF;
+        std::fs::write(&path, &broken).unwrap();
+        let e = verify_zip(&path).unwrap_err();
+        assert!(format!("{e:#}").contains("a.bin"), "{e:#}");
+
+        // cut short: no end of central directory
+        std::fs::write(&path, &z[..z.len() / 2]).unwrap();
+        assert!(verify_zip(&path).is_err(), "cut short");
+
+        // a packing method this program can't read: untested, not damaged
+        let mut odd = archive(&[("a.bin", b"program", false)]);
+        odd[8..10].copy_from_slice(&12u16.to_le_bytes()); // local header method
+        let at = odd.windows(4).position(|w| w == [0x50, 0x4b, 0x01, 0x02]).unwrap();
+        odd[at + 10..at + 12].copy_from_slice(&12u16.to_le_bytes()); // central directory method
+        std::fs::write(&path, &odd).unwrap();
+        assert_eq!(verify_zip(&path).unwrap(), false, "untestable here");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

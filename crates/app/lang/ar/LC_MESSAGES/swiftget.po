@@ -1605,3 +1605,96 @@ msgstr "برنامج EDM مجاني تمامًا وبدون إعلانات. لو
 
 msgid "Hide"
 msgstr "إخفاء"
+
+msgid "Download duration"
+msgstr "مدة التحميل"
+
+msgid "Average speed"
+msgstr "متوسط السرعة"
+
+msgid "Delete entries whose file is gone…"
+msgstr "حذف الإدخالات التي اختفى ملفها…"
+
+msgid "As in Options"
+msgstr "كما في الإعدادات"
+
+msgid "Site rules: a server's own connections, name, headers and proxy"
+msgstr "قواعد المواقع: اتصالات الخادم واسمه وترويساته وبروكسيه"
+
+msgid "User-Agent"
+msgstr "User-Agent"
+
+msgid "Headers"
+msgstr "الترويسات"
+
+msgid "host:port or URL"
+msgstr "المضيف:المنفذ أو الرابط"
+
+msgid "this site only (blank = as in Options)"
+msgstr "لهذا الموقع فقط (فارغ = كما في الإعدادات)"
+
+msgid "This proxy:"
+msgstr "هذا البروكسي:"
+
+msgid "Proxy"
+msgstr "البروكسي"
+
+msgid "Site"
+msgstr "الموقع"
+
+msgid "Done / failed"
+msgstr "مكتمل / فاشل"
+
+msgid "By site:"
+msgstr "حسب الموقع:"
+
+msgid "These numbers stay on this computer."
+msgstr "هذه الأرقام تبقى على هذا الجهاز."
+
+msgid "By category:"
+msgstr "حسب الصنف:"
+
+msgid "Statistics"
+msgstr "الإحصائيات"
+
+msgid "Other addresses of the same file, one per line (optional)"
+msgstr "عناوين أخرى لنفس الملف، عنوان في كل سطر (اختياري)"
+
+msgid "Mirrors"
+msgstr "المرايا"
+
+msgid "Extract"
+msgstr "استخراج"
+
+msgid "Tick at least one file"
+msgstr "علّم ملفًا واحدًا على الأقل"
+
+msgid "Extract files…"
+msgstr "استخراج الملفات…"
+
+msgid "Files in the archive:"
+msgstr "الملفات في الأرشيف:"
+
+msgid "Into: {}"
+msgstr "إلى: {}"
+
+msgid "Extracting…"
+msgstr "جارٍ الاستخراج…"
+
+msgid "Extract files from {}"
+msgstr "استخراج الملفات من {}"
+
+msgid "blank = made for you"
+msgstr "فارغ = يُنشأ لك"
+
+msgid "Let aria2 programs add downloads here (this computer only)"
+msgstr "دع برامج aria2 تضيف تحميلات هنا (هذا الجهاز فقط)"
+
+msgid "Secret"
+msgstr "السر"
+
+msgid "aria2 RPC (for AriaNg and other aria2 tools)"
+msgstr "aria2 RPC (لـAriaNg وأدوات aria2 الأخرى)"
+
+msgid "Point AriaNg at http://127.0.0.1:<port>/jsonrpc with token:<secret>."
+msgstr "وجّه AriaNg إلى http://127.0.0.1:<port>/jsonrpc مع token:<secret>."

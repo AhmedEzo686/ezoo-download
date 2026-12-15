@@ -210,6 +210,8 @@ pub struct ProbeResult {
     pub headers_used: Option<RequestHeaders>,
     /// the checksum the server sent with the file ("sha256:..."), if any
     pub digest: Option<String>,
+    /// `Content-Encoding` the server sent the file with, if any
+    pub content_encoding: Option<String>,
 }
 
 impl ProbeResult {
@@ -225,6 +227,9 @@ impl ProbeResult {
 #[derive(Debug, Clone, Default)]
 pub struct NewDownload {
     pub url: String,
+    /// other addresses of the same file (mirrors): parts of the file can
+    /// come from them too, once each proved to be the same file
+    pub mirrors: Vec<String>,
     pub file_name: Option<String>,
     pub save_dir: Option<PathBuf>,
     pub headers: RequestHeaders,
@@ -307,6 +312,10 @@ pub struct DownloadRecord {
     /// bytes done (used for HLS and for display after restart)
     #[serde(default)]
     pub downloaded: u64,
+    /// seconds spent actually downloading, across pauses (the "Download
+    /// duration" column; paused / waiting time does not count)
+    #[serde(default)]
+    pub active_secs: u64,
     #[serde(default)]
     pub parts_total: u32,
     #[serde(default)]
@@ -369,6 +378,13 @@ pub struct DownloadRecord {
     /// else the one the server sent
     #[serde(default)]
     pub checksum: Option<String>,
+    /// `Content-Encoding` the server sends this file with: the bytes on
+    /// the wire are the encoded ones, decoded once they all arrived
+    #[serde(default)]
+    pub content_encoding: Option<String>,
+    /// other addresses of the same file (mirrors, see `NewDownload`)
+    #[serde(default)]
+    pub mirrors: Vec<String>,
     /// the file of this name in the folder is replaced when this one is
     /// complete (the user chose "Replace it"); the old one stays until then
     #[serde(default)]
@@ -382,6 +398,20 @@ pub struct DownloadRecord {
 impl DownloadRecord {
     pub fn target_path(&self) -> PathBuf {
         self.save_dir.join(&self.file_name)
+    }
+    /// A finished download whose file was moved or deleted: its folder is
+    /// still there, the file is not. (A folder that is gone too — a drive
+    /// unplugged, a share offline — is not "missing": it may come back.)
+    pub fn file_missing(&self) -> bool {
+        self.status == Status::Completed && self.save_dir.is_dir() && !self.target_path().exists()
+    }
+    /// Average speed over the time actually spent downloading (0: none yet).
+    pub fn average_speed(&self) -> f64 {
+        if self.active_secs > 0 {
+            self.downloaded as f64 / self.active_secs as f64
+        } else {
+            0.0
+        }
     }
     /// where the temporary files live
     pub fn work_dir(&self) -> PathBuf {
@@ -483,6 +513,10 @@ pub struct DownloadView {
     pub error: Option<String>,
     pub total_size: Option<u64>,
     pub downloaded: u64,
+    /// seconds spent actually downloading (paused time excluded)
+    pub active_secs: u64,
+    /// a finished download whose file is gone (its folder is still there)
+    pub file_missing: bool,
     /// bytes per second
     pub speed: f64,
     pub eta_secs: Option<u64>,
@@ -514,11 +548,45 @@ pub struct DownloadView {
     pub step: Option<(Step, f32)>,
     /// video pages: the quality chosen ("1080p|MP4 AV1")
     pub source_key: Option<String>,
+    /// other addresses of the same file (mirrors)
+    pub mirrors: Vec<String>,
+}
+
+/// One row of the Statistics window: a site (or a category) and what
+/// was downloaded from it / in it, all downloads together.
+#[derive(Debug, Clone, Default)]
+pub struct StatsRow {
+    pub name: String,
+    pub bytes: u64,
+    pub done: u32,
+    pub failed: u32,
+    pub active_secs: u64,
+}
+
+/// Everything the Statistics window shows, kept on this computer only.
+#[derive(Debug, Clone, Default)]
+pub struct StatsView {
+    pub total_bytes: u64,
+    pub done: u32,
+    pub failed: u32,
+    pub active_secs: u64,
+    /// by site, biggest download first
+    pub hosts: Vec<StatsRow>,
+    /// by category, biggest download first
+    pub categories: Vec<StatsRow>,
 }
 
 impl DownloadView {
     pub fn referer(&self) -> &str {
         self.headers.referer.as_deref().unwrap_or("")
+    }
+    /// Average speed over the time actually spent downloading (bytes a second).
+    pub fn average_speed(&self) -> f64 {
+        if self.active_secs > 0 {
+            self.downloaded as f64 / self.active_secs as f64
+        } else {
+            0.0
+        }
     }
     pub fn progress(&self) -> f32 {
         if self.status == Status::Completed {

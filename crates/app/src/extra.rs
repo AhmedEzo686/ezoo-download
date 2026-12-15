@@ -17,8 +17,78 @@ pub(crate) fn open_columns(ui: &Ui) {
     open_window!(d);
 }
 
+/// View > Statistics: what was downloaded, counted at every download's
+/// end and kept in stats.json (this computer only).
+pub(crate) fn open_statistics(ui: &Ui) {
+    let Some(d) = ui.stats.upgrade() else { return };
+    fill_statistics(ui, &d);
+    open_window!(d);
+}
+
+/// A finished download's zip: list its files (from the server again,
+/// only its list) and extract the ticked ones beside it.
+pub(crate) fn open_zip(ui: &Ui, id: u64) {
+    let Some(d) = ui.zip_dlg.upgrade() else { return };
+    let Some(v) = ui.ctx.mgr.get(id) else { return };
+    ui.zip_id.set(Some(id));
+    d.set_file_name(v.file_name.clone().into());
+    d.set_dest(v.save_path.parent().map(|p| p.display().to_string()).unwrap_or_default().into());
+    d.set_rows(ModelRc::new(VecModel::from(Vec::<ZipRow>::new())));
+    d.set_message(t("Getting the file list…").into());
+    open_window!(d);
+    let mgr = ui.ctx.mgr.clone();
+    let rt = mgr.runtime().clone();
+    let w = d.as_weak();
+    rt.spawn(async move {
+        match mgr.zip_entries(id).await {
+            Ok(entries) => {
+                let rows: Vec<ZipRow> = entries
+                    .iter()
+                    .map(|e| ZipRow { name: e.name.clone().into(), size: fmt_size(e.size).into(), checked: true })
+                    .collect();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(d) = w.upgrade() {
+                        d.set_rows(ModelRc::new(VecModel::from(rows)));
+                        d.set_message(SharedString::new());
+                    }
+                });
+            }
+            Err(e) => {
+                let text = format!("{e:#}");
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(d) = w.upgrade() {
+                        d.set_message(crate::err_text(&text).into());
+                    }
+                });
+            }
+        }
+    });
+}
+
+fn fill_statistics(ui: &Ui, d: &StatisticsDialog) {
+    let st = ui.ctx.mgr.statistics();
+    d.set_totals(
+        tf(
+            "Downloaded: {} · Done: {} · Failed: {} · Time downloading: {}",
+            &[&fmt_size(st.total_bytes), &st.done, &st.failed, &fmt_duration(st.active_secs)],
+        )
+        .into(),
+    );
+    let rows = |rows: &[swiftget_engine::StatsRow]| -> Vec<PairRow> {
+        rows.iter()
+            .map(|r| PairRow {
+                a: r.name.clone().into(),
+                b: fmt_size(r.bytes).into(),
+                c: format!("{} / {}", r.done, r.failed).into(),
+            })
+            .collect()
+    };
+    d.set_host_rows(ModelRc::new(VecModel::from(rows(&st.hosts))));
+    d.set_category_rows(ModelRc::new(VecModel::from(rows(&st.categories))));
+}
+
 fn cols_to_list(c: &Cols) -> Vec<String> {
-    let flags = [c.q, c.size, c.status, c.eta, c.speed, c.last, c.desc, c.added, c.saveto, c.referer, c.parent];
+    let flags = [c.q, c.size, c.status, c.eta, c.speed, c.last, c.desc, c.added, c.saveto, c.referer, c.parent, c.duration, c.avgspeed];
     ALL_COLUMNS.iter().zip(flags).filter(|(_, on)| *on).map(|(k, _)| k.to_string()).collect()
 }
 
@@ -239,6 +309,7 @@ pub(crate) fn open_properties(ui: &Ui, id: u64) {
     d.set_referer(v.referer().to_string().into());
     d.set_description(v.description.clone().unwrap_or_default().into());
     d.set_checksum(v.checksum.clone().unwrap_or_default().into());
+    d.set_mirrors(v.mirrors.join("\n").into());
     d.set_use_login(v.headers.auth.is_some());
     d.set_user(v.headers.auth.as_ref().map(|a| a.0.clone()).unwrap_or_default().into());
     d.set_password(v.headers.auth.as_ref().map(|a| a.1.clone()).unwrap_or_default().into());
@@ -262,6 +333,13 @@ fn save_properties(ui: &Ui) {
         description: Some(d.get_description().trim().to_string()),
         auth,
         checksum: Some(checksum),
+        mirrors: (v.status != Status::Completed).then(|| {
+            d.get_mirrors()
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        }),
     };
     if let Err(e) = ui.ctx.mgr.update_details(id, edit) {
         d.set_message(format!("{e:#}").into());
@@ -695,6 +773,82 @@ pub(crate) fn wire(ui: &Ui) {
                     let s = Settings { columns: DEFAULT_COLUMNS.iter().map(|c| c.to_string()).collect(), ..Default::default() };
                     d.set_cols(cols_from(&s));
                 }
+            });
+        }
+        {
+            let w = d.as_weak();
+            d.on_cancel(move || {
+                if let Some(d) = w.upgrade() {
+                    let _ = d.hide();
+                }
+            });
+        }
+    }
+    if let Some(d) = ui.zip_dlg.upgrade() {
+        {
+            let w = d.as_weak();
+            d.on_toggle(move |i, checked| {
+                if let Some(d) = w.upgrade() {
+                    if let Some(m) = d.get_rows().as_any().downcast_ref::<VecModel<ZipRow>>() {
+                        if let Some(mut r) = m.row_data(i.max(0) as usize) {
+                            r.checked = checked;
+                            m.set_row_data(i.max(0) as usize, r);
+                        }
+                    }
+                }
+            });
+        }
+        {
+            let ui = ui.clone();
+            let w = d.as_weak();
+            d.on_extract(move || {
+                let Some(d) = w.upgrade() else { return };
+                let Some(id) = ui.zip_id.get() else { return };
+                let names: Vec<String> = match d.get_rows().as_any().downcast_ref::<VecModel<ZipRow>>() {
+                    Some(m) => m.iter().filter(|r| r.checked).map(|r| r.name.to_string()).collect(),
+                    None => Vec::new(),
+                };
+                if names.is_empty() {
+                    d.set_message(t("Tick at least one file").into());
+                    return;
+                }
+                let dest = PathBuf::from(d.get_dest().to_string());
+                d.set_message(t("Extracting…").into());
+                let mgr = ui.ctx.mgr.clone();
+                let rt = mgr.runtime().clone();
+                let w2 = d.as_weak();
+                rt.spawn(async move {
+                    let result = mgr.extract_zip_entries(id, &names, &dest).await;
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(d) = w2.upgrade() else { return };
+                        match result {
+                            Ok(n) => {
+                                let _ = d.hide();
+                                message(&tf("Extracted {} files", &[&n]));
+                            }
+                            Err(e) => d.set_message(crate::err_text(&format!("{e:#}")).into()),
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let w = d.as_weak();
+            d.on_cancel(move || {
+                if let Some(d) = w.upgrade() {
+                    let _ = d.hide();
+                }
+            });
+        }
+    }
+    if let Some(d) = ui.stats.upgrade() {
+        {
+            let ui = ui.clone();
+            let w = d.as_weak();
+            d.on_reset(move || {
+                let Some(d) = w.upgrade() else { return };
+                ui.ctx.mgr.reset_statistics();
+                fill_statistics(&ui, &d);
             });
         }
         {

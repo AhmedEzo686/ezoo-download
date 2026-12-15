@@ -205,11 +205,41 @@ pub fn default_categories() -> Vec<CategoryDef> {
 /// Extensions the browser extension hands to Ezoo Download (Options > File Types).
 pub const DEFAULT_CAPTURE_EXTS: &str = "3GP 7Z AAC ACE AIF APK ARJ ASF AVI BIN BZ2 DEB DMG EXE GZ GZIP IMG ISO LZH M4A M4V MKA MKV MOV MP3 MP4 MPA MPE MPEG MPG MSI MSU OGG OGV PDF PLJ PPS PPT PPTX QT R0* R1* RA RAR RM RMVB RPM SEA SIT SITX TAR TIF TIFF TGZ WAV WEBM WMA WMV XAPK XZ Z ZIP ZST DOC DOCX XLS XLSX FLAC OPUS";
 
-/// Server with its own connection count (Options > Connection > Exceptions).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// A site's own rule (Options > Connection > Site rules): its own number
+/// of connections, and optionally its own User-Agent, extra headers and
+/// proxy. An older file holding only `host` and `connections` reads back
+/// with the rest unset/defaults.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ServerLimit {
     pub host: String,
     pub connections: u32,
+    /// User-Agent for this site only (None: the one from Options)
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    /// extra request headers for this site only ("Name", "value" pairs)
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    /// proxy for this site only (System: the one from Options)
+    #[serde(default)]
+    pub proxy: SiteProxy,
+}
+
+/// Proxy of one site's rule.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub enum SiteProxy {
+    /// as in Options (the default, nothing changes)
+    #[default]
+    System,
+    /// straight to the site, whatever Options > Proxy / Socks says
+    Direct,
+    /// its own proxy: `address` as typed ("host:port", "http://…",
+    /// "socks5://…"), its login kept encrypted like a site password
+    Manual {
+        address: String,
+        user: String,
+        #[serde(default, with = "crate::secret::opt")]
+        password: Option<String>,
+    },
 }
 
 /// Login for a site (Options > Site Logins).
@@ -229,8 +259,8 @@ pub const MAIN_QUEUE: u64 = 1;
 const SETTINGS_VERSION: u32 = 5;
 
 /// Columns of the download list that can be shown or hidden (View > Columns).
-pub const ALL_COLUMNS: [&str; 11] =
-    ["q", "size", "status", "eta", "speed", "last", "desc", "added", "saveto", "referer", "parent"];
+pub const ALL_COLUMNS: [&str; 13] =
+    ["q", "size", "status", "eta", "speed", "last", "desc", "added", "saveto", "referer", "parent", "duration", "avgspeed"];
 /// Width a column starts with (pixels).
 pub fn default_column_width(key: &str) -> u32 {
     match key {
@@ -243,6 +273,8 @@ pub fn default_column_width(key: &str) -> u32 {
         "last" => 140,
         "desc" => 170,
         "added" => 140,
+        "duration" => 92,
+        "avgspeed" => 112,
         _ => 190,
     }
 }
@@ -394,6 +426,15 @@ pub struct Settings {
     pub proxy_password: String,
     /// don't use the proxy for these addresses (space separated)
     pub proxy_bypass: String,
+    /// aria2 RPC server (for AriaNg and other aria2 tools), this
+    /// computer only: made with a random secret when turned on without one
+    #[serde(default)]
+    pub aria2_on: bool,
+    #[serde(default)]
+    pub aria2_port: u16,
+    /// encrypted on the disk (secret.rs)
+    #[serde(default, with = "crate::secret::opt")]
+    pub aria2_secret: Option<String>,
     pub logins: Vec<SiteLogin>,
     /// sounds
     pub sounds_on: bool,
@@ -529,6 +570,9 @@ impl Default for Settings {
             proxy_user: String::new(),
             proxy_password: String::new(),
             proxy_bypass: "localhost 127.0.0.1".into(),
+            aria2_on: false,
+            aria2_port: 6800,
+            aria2_secret: None,
             logins: Vec::new(),
             sounds_on: false,
             sound_complete: default_sound("tada.wav"),
@@ -627,6 +671,9 @@ impl Settings {
             // (it reads everything that is copied)
             s.clipboard_monitor = false;
         }
+        if s.aria2_port == 0 {
+            s.aria2_port = 6800; // aria2's own port
+        }
         s.version = SETTINGS_VERSION;
         if !s.queues.iter().any(|q| q.id == MAIN_QUEUE) {
             s.queues.insert(0, QueueDef::new(MAIN_QUEUE, "Main download queue", 1, None));
@@ -675,17 +722,16 @@ impl Settings {
     }
 
     /// Connections allowed for this address (server exceptions).
-    pub fn connections_for(&self, url: &str, wanted: u32) -> u32 {
+    /// The rule of the site of `url`, if one names it (the first matching).
+    pub fn rule_for(&self, url: &str) -> Option<&ServerLimit> {
         let host = url::Url::parse(url)
             .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
-            .unwrap_or_default();
-        let set = self
-            .server_limits
-            .iter()
-            .find(|l| host_matches(&host, &l.host))
-            .map(|l| wanted.min(l.connections.max(1)))
-            .unwrap_or(wanted);
+            .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))?;
+        self.server_limits.iter().find(|l| host_matches(&host, &l.host))
+    }
+
+    pub fn connections_for(&self, url: &str, wanted: u32) -> u32 {
+        let set = self.rule_for(url).map(|l| wanted.min(l.connections.max(1))).unwrap_or(wanted);
         // a site that said "too many requests" before: as many as it took
         crate::http_download::learned_limit(url).map(|n| set.min(n)).unwrap_or(set)
     }
@@ -874,9 +920,28 @@ mod tests {
         s.logins.push(SiteLogin { site: "example.com/members".into(), user: "u".into(), password: "p".into() });
         assert!(s.login_for("https://example.com/members/a.pdf").is_some());
         assert!(s.login_for("https://example.com/public/a.pdf").is_none());
-        s.server_limits.push(ServerLimit { host: "slow.example.com".into(), connections: 2 });
+        s.server_limits.push(ServerLimit { host: "slow.example.com".into(), connections: 2, ..Default::default() });
         assert_eq!(s.connections_for("https://a.slow.example.com/x", 32), 2);
         assert_eq!(s.connections_for("https://fast.example.com/x", 32), 32);
+        // a rule from an older file (host + connections only) reads back
+        // with the rest unset, and an old file's rule still matches
+        let old: ServerLimit = serde_json::from_str(r#"{"host":"old.example.com","connections":3}"#).unwrap();
+        assert_eq!(old.user_agent, None);
+        assert!(old.headers.is_empty());
+        assert_eq!(old.proxy, SiteProxy::System);
+        s.server_limits.push(old);
+        assert_eq!(s.rule_for("https://old.example.com/x").map(|r| r.connections), Some(3));
+        assert!(s.rule_for("https://other.example.com/x").is_none());
+        // a rule's own fields survive a round trip
+        let full = ServerLimit {
+            host: "*.example.org".into(),
+            connections: 4,
+            user_agent: Some("MyAgent/1.0".into()),
+            headers: vec![("X-Test".into(), "1".into())],
+            proxy: SiteProxy::Manual { address: "127.0.0.1:8080".into(), user: "u".into(), password: Some("p".into()) },
+        };
+        let back: ServerLimit = serde_json::from_str(&serde_json::to_string(&full).unwrap()).unwrap();
+        assert_eq!(back, full);
     }
 }
 

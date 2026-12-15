@@ -133,6 +133,10 @@ pub(crate) struct Ui {
     /// playlists and batches with a file finished: one window when all are
     groups_waiting: Rc<RefCell<std::collections::HashSet<u64>>>,
     columns: Weak<ColumnsDialog>,
+    stats: Weak<StatisticsDialog>,
+    zip_dlg: Weak<ZipDialog>,
+    /// the download whose zip the extract dialog shows
+    zip_id: Rc<Cell<Option<u64>>>,
     category: Weak<CategoryDialog>,
     /// category being edited (None = a new one)
     editing_category: Rc<RefCell<Option<String>>>,
@@ -490,6 +494,8 @@ fn run() -> anyhow::Result<()> {
     let settings_dlg = SettingsDialog::new()?;
     let complete = CompleteDialog::new()?;
     let columns = ColumnsDialog::new()?;
+    let stats_dlg = StatisticsDialog::new()?;
+    let zip_dlg = ZipDialog::new()?;
     let category = CategoryDialog::new()?;
     let find = FindDialog::new()?;
     let props = PropertiesDialog::new()?;
@@ -540,6 +546,9 @@ fn run() -> anyhow::Result<()> {
         complete_folder: Rc::default(),
         groups_waiting: Rc::default(),
         columns: columns.as_weak(),
+        stats: stats_dlg.as_weak(),
+        zip_dlg: zip_dlg.as_weak(),
+        zip_id: Rc::new(Cell::new(None)),
         category: category.as_weak(),
         editing_category: Rc::new(RefCell::new(None)),
         find: find.as_weak(),
@@ -990,6 +999,26 @@ fn wire_main(ui: &Ui) {
     }
     {
         let ui = ui.clone();
+        main.on_delete_missing(move || {
+            let n = ui.ctx.mgr.missing_count();
+            if n == 0 {
+                message(&t("No finished download is missing its file."));
+                return;
+            }
+            let ui2 = ui.clone();
+            confirm(
+                &ui.ctx,
+                APP,
+                &tf("Remove the {} finished downloads whose file is gone from the list?\n(The files themselves are not touched.)", &[&n]),
+                move || {
+                    ui2.ctx.mgr.remove_missing();
+                    refresh(&ui2);
+                },
+            );
+        });
+    }
+    {
+        let ui = ui.clone();
         main.on_view_changed(move |_| refresh(&ui));
     }
     {
@@ -1020,7 +1049,7 @@ fn wire_main(ui: &Ui) {
                 s.sort_desc = !s.sort_desc;
             } else {
                 s.sort_by = key.to_string();
-                s.sort_desc = matches!(key.as_str(), "date" | "size" | "added");
+                s.sort_desc = matches!(key.as_str(), "date" | "size" | "added" | "avgspeed");
             }
             if let Some(m) = ui.ctx.main.upgrade() {
                 m.set_sort_by(s.sort_by.clone().into());
@@ -1302,6 +1331,10 @@ fn wire_main(ui: &Ui) {
     {
         let ui = ui.clone();
         main.on_open_columns(move || extra::open_columns(&ui));
+    }
+    {
+        let ui = ui.clone();
+        main.on_open_statistics(move || extra::open_statistics(&ui));
     }
     {
         let ui = ui.clone();
@@ -2719,6 +2752,8 @@ pub(crate) fn cols_from(s: &Settings) -> Cols {
         saveto: c("saveto"),
         referer: c("referer"),
         parent: c("parent"),
+        duration: c("duration"),
+        avgspeed: c("avgspeed"),
     }
 }
 
@@ -3126,6 +3161,7 @@ fn confirm_add(ui: &Ui, start: bool, there: Option<FileThere>) {
             .then(|| (d.get_user().trim().to_string(), d.get_password().to_string()));
         NewDownload {
             url: url.clone(),
+            mirrors: Vec::new(),
             file_name: name,
             save_dir: dir,
             headers,
@@ -3285,8 +3321,10 @@ fn row_menu(ui: &Ui, id: i32) {
     let state = state_of(v.status);
     let done = state == 3;
     let media = matches!(kind_for(&v.file_name), "video" | "audio");
-    const ACTIONS: [&str; 14] =
-        ["", "openwith", "preview", "clip", "folder", "resume", "stop", "restart", "refresh", "move", "copy", "sha256", "properties", "delete"];
+    const ACTIONS: [&str; 15] = [
+        "", "openwith", "preview", "clip", "folder", "resume", "stop", "restart", "refresh", "move", "copy", "sha256",
+        "properties", "delete", "zipextract",
+    ];
     let mut items = Vec::new();
     if n > 1 {
         items.push(Item::new(900, tf("{} downloads selected", &[&n]), false));
@@ -3300,6 +3338,9 @@ fn row_menu(ui: &Ui, id: i32) {
         items.push(Item::new(3, t("Download a part of it…"), true));
     }
     items.push(Item::new(4, t("Open folder"), true));
+    if done && swiftget_engine::filename::extension(&v.file_name) == "zip" {
+        items.push(Item::new(14, t("Extract files…"), true));
+    }
     items.push(Item::separator());
     items.push(Item::new(5, t("Resume download"), state == 2 || state == 4 || n > 1));
     items.push(Item::new(6, t("Stop download"), state == 0 || state == 1 || n > 1));
@@ -3357,6 +3398,7 @@ fn row_action(ui: &Ui, id: u64, action: &str) {
         "folder" => reveal_in_folder(&v),
         "openwith" => open_with(&v.save_path),
         "preview" => play_while_downloading(ui, id),
+        "zipextract" => extra::open_zip(ui, id),
         // the page of the video (its links expire), else its address
         "clip" => clipui::open(ui, Some(v.parent_page.clone().filter(|p| p.starts_with("http")).unwrap_or_else(|| v.url.clone()))),
         "resume" => {
@@ -3874,6 +3916,7 @@ fn row_of(v: &DownloadView, sel: bool) -> DownloadRow {
         name: v.file_name.clone().into(),
         name_rtl: i18n::rtl_text(&v.file_name),
         kind: if v.kind == DownloadKind::Torrent { "torrent" } else { kind_for(&v.file_name) }.into(),
+        ext: swiftget_engine::filename::extension(&v.file_name).into(),
         category: v.category.clone().into(),
         queue: v.queue.map(|q| q.to_string()).unwrap_or_default().into(),
         size: size.into(),
@@ -3889,6 +3932,13 @@ fn row_of(v: &DownloadView, sel: bool) -> DownloadRow {
         save_to: v.save_path.parent().map(|p| p.display().to_string()).unwrap_or_default().into(),
         referer: v.referer().to_string().into(),
         parent: v.parent_page.clone().unwrap_or_default().into(),
+        duration: if v.active_secs > 0 { fmt_duration(v.active_secs) } else { String::new() }.into(),
+        avgspeed: {
+            let a = v.average_speed();
+            if a > 0.0 { format!("{}/s", fmt_size(a as u64)) } else { String::new() }
+        }
+        .into(),
+        missing: v.file_missing,
     }
 }
 
@@ -3960,6 +4010,8 @@ pub(crate) fn refresh(ui: &Ui) {
         "referer" => views.sort_by_key(|v| (v.referer().to_lowercase(), v.id)),
         "parent" => views.sort_by_key(|v| (v.parent_page.clone().unwrap_or_default().to_lowercase(), v.id)),
         "added" => views.sort_by_key(|v| (v.added_at, v.id)),
+        "duration" => views.sort_by_key(|v| (v.active_secs, v.id)),
+        "avgspeed" => views.sort_by_key(|v| (v.average_speed() as u64, v.id)),
         _ => views.sort_by_key(|v| (v.finished_at.or(v.last_try).unwrap_or(v.added_at), v.id)),
     }
     if settings.sort_desc {

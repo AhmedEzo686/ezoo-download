@@ -28,7 +28,10 @@ fn backup_of(path: &Path) -> std::path::PathBuf {
     path.with_extension("bak.json")
 }
 
-fn keep_backup(path: &Path) {
+/// Renew the backup from `data`, the very bytes just saved: reading the
+/// list file back to copy it made some antiviruses (the anti-ransomware
+/// kind) suspend the program while it worked, and it is needless work.
+fn keep_backup(path: &Path, data: &[u8]) {
     let bak = backup_of(path);
     let fresh = std::fs::metadata(&bak)
         .and_then(|m| m.modified())
@@ -38,17 +41,16 @@ fn keep_backup(path: &Path) {
     if fresh {
         return;
     }
-    if let Ok(data) = std::fs::read(path) {
-        // only a list that reads back is kept as the good copy
-        if serde_json::from_slice::<serde_json::Value>(&data).is_ok() {
-            let _ = write_durable(&bak, &data);
-        }
+    // only a list that reads back is kept as the good copy
+    if serde_json::from_slice::<serde_json::Value>(data).is_ok() {
+        let _ = write_durable(&bak, data);
     }
 }
 
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> anyhow::Result<()> {
-    write_durable(path, &serde_json::to_vec_pretty(value)?)?;
-    keep_backup(path);
+    let data = serde_json::to_vec_pretty(value)?;
+    write_durable(path, &data)?;
+    keep_backup(path, &data);
     Ok(())
 }
 
@@ -84,7 +86,8 @@ pub fn load_downloads(path: &Path) -> Vec<DownloadRecord> {
 
 /// The download list: saved often, so without spaces (smaller, faster).
 pub fn save_downloads(path: &Path, list: &[DownloadRecord]) -> anyhow::Result<()> {
-    write_durable(path, &serde_json::to_vec(&list)?)?;
-    keep_backup(path);
+    let data = serde_json::to_vec(&list)?;
+    write_durable(path, &data)?;
+    keep_backup(path, &data);
     Ok(())
 }

@@ -85,6 +85,7 @@ async fn segmented_download_with_pause_and_resume() {
     let _ = std::fs::remove_file(&part);
     let job = HttpJob {
         url: url.clone(),
+        mirrors: Vec::new(),
         headers: RequestHeaders::default(),
         user_agent: "test".into(),
         total_size: p.total_size,
@@ -144,6 +145,7 @@ async fn chunked_requests_with_32_connections() {
     let part = dir.join("v.sgpart");
     let job = HttpJob {
         url,
+        mirrors: Vec::new(),
         headers: RequestHeaders::default(),
         user_agent: "test".into(),
         total_size: Some(data.len() as u64),
@@ -234,6 +236,7 @@ async fn waits_through_a_long_outage_and_resumes() {
     let part = dir.join("out.sgpart");
     let job = HttpJob {
         url,
+        mirrors: Vec::new(),
         headers: RequestHeaders::default(),
         user_agent: "test".into(),
         total_size: Some(data.len() as u64),
@@ -491,6 +494,7 @@ async fn connections_changed_while_downloading() {
     let _ = std::fs::remove_file(&part);
     let job = HttpJob {
         url,
+        mirrors: Vec::new(),
         headers: RequestHeaders::default(),
         user_agent: "test".into(),
         total_size: p.total_size,
@@ -1433,6 +1437,7 @@ async fn a_slow_last_connection_does_not_hold_the_end() {
     let part = dir.join("out.sgpart");
     let job = HttpJob {
         url,
+        mirrors: Vec::new(),
         headers: RequestHeaders::default(),
         user_agent: "test".into(),
         total_size: Some(data.len() as u64),
@@ -1522,4 +1527,105 @@ async fn replace_keeps_the_old_file_until_the_new_one_is_done() {
     tokio::time::sleep(Duration::from_millis(2500)).await;
     assert!(dir.join("f.bin").exists(), "a newer file at the same place is never deleted");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A server that never says the size: it answers without a length and
+/// closes. With `more`, the file goes on past what it sent (asked for
+/// with a range from there); without, that was the whole file (416).
+async fn serve_sizeless(more: bool) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((sock, _)) = listener.accept().await else { return };
+            tokio::spawn(async move {
+                let (r, mut w) = sock.into_split();
+                let mut r = BufReader::new(r);
+                let mut range = String::new();
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if r.read_line(&mut line).await.unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    let l = line.to_ascii_lowercase();
+                    if l.starts_with("range:") {
+                        range = l;
+                    }
+                }
+                let resp = if range.contains("bytes=5-") {
+                    if more {
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-10/11\r\nContent-Length: 6\r\nConnection: close\r\n\r\n world".to_string()
+                    } else {
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */5\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    }
+                } else {
+                    // no length, no range taken: the stream just ends
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nhello".to_string()
+                };
+                let _ = w.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    port
+}
+
+fn sizeless_job(url: &str, part: &std::path::Path) -> HttpJob {
+    HttpJob {
+        url: url.to_string(),
+        mirrors: Vec::new(),
+        headers: RequestHeaders::default(),
+        user_agent: "test".into(),
+        total_size: None,
+        resumable: false,
+        part_path: part.to_path_buf(),
+        connections: 1,
+        min_split: 64 * 1024,
+        retries: 2,
+        progress_base: 0,
+        max_request: None,
+        limiter: Arc::new(SpeedLimiter::new(0)),
+        check: Default::default(),
+    }
+}
+
+/// A sizeless answer cut short is a failure, not a complete file: the
+/// bytes that arrived stay, and nothing is taken for the delayed rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sizeless_answer_cut_short_is_not_complete() {
+    let dir = std::env::temp_dir().join(format!("ezoo-sizeless-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let shared = Arc::new(Shared::new(build_client().unwrap(), SpeedLimiter::new(0)));
+
+    // the file goes on past the end of the stream: cut short
+    let port = serve_sizeless(true).await;
+    let part = dir.join("cut.bin");
+    let _ = std::fs::remove_file(&part);
+    let e = http_download::run(
+        shared.clone(),
+        sizeless_job(&format!("http://127.0.0.1:{port}/f.bin"), &part),
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Progress::default()),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(format!("{e:#}").contains("cut short"), "{e:#}");
+    assert_eq!(std::fs::read(&part).unwrap(), b"hello", "what arrived is kept");
+
+    // the stream really was the whole file (416 past its end): complete
+    let port = serve_sizeless(false).await;
+    let part = dir.join("whole.bin");
+    let _ = std::fs::remove_file(&part);
+    http_download::run(
+        shared,
+        sizeless_job(&format!("http://127.0.0.1:{port}/f.bin"), &part),
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Progress::default()),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&part).unwrap(), b"hello");
+    let _ = std::fs::remove_dir_all(&dir);
 }

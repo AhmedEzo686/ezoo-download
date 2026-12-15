@@ -7,6 +7,7 @@
 //!
 //! The UI only needs [`Manager`].
 
+pub mod aria2;
 pub mod category;
 pub mod checksum;
 pub mod clip;
@@ -27,6 +28,7 @@ pub mod m3u8;
 pub mod manager;
 pub mod model;
 pub mod mux;
+pub mod remotezip;
 pub mod secret;
 pub mod segments;
 pub mod selfupdate;

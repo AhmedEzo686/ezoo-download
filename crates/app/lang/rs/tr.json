@@ -437,5 +437,9 @@
  "Ezoo Download now has a version for Windows 7, 8 and 8.1 (32-bit and 64-bit) with everything the program does: its own setup, EzooDownload-Setup-Windows-7-8-8.1.exe.": "Ezoo Download artık Windows 7, 8 ve 8.1 (32 ve 64 bit) için de var, programın yaptığı her şeyle: kendi kurulumu, EzooDownload-Setup-Windows-7-8-8.1.exe.",
  "Fewer antivirus warnings: the program no longer looks at the clipboard every second. Windows tells it when something was copied, and it reads the clipboard only when watching it is turned on.": "Daha az antivirüs uyarısı: program artık panoya her saniye bakmıyor. Bir şey kopyalandığında Windows haber veriyor ve pano yalnızca izleme açıksa okunuyor.",
  "The add-in works in Firefox 115 too (the last Firefox for Windows 7, 8 and 8.1), and asks once for the sites it needs when Firefox does not give them by itself.": "Eklenti artık Firefox 115'te de çalışıyor (Windows 7, 8 ve 8.1 için son Firefox) ve Firefox kendisi vermediğinde gereken siteler için bir kez izin istiyor.",
- "The setup no longer shows an error on its last page on Windows 7, and the setup for Windows 10 and 11 says so when it is opened on an older Windows.": "Kurulum Windows 7'de son sayfasında artık hata göstermiyor; Windows 10 ve 11 kurulumu da daha eski bir Windows'ta açıldığında bunu söylüyor."
+ "The setup no longer shows an error on its last page on Windows 7, and the setup for Windows 10 and 11 says so when it is opened on an older Windows.": "Kurulum Windows 7'de son sayfasında artık hata göstermiyor; Windows 10 ve 11 kurulumu da daha eski bir Windows'ta açıldığında bunu söylüyor.",
+  "No finished download is missing its file.": "Hiçbir bitmiş indirmenin dosyası kayıp değil.",
+  "Remove the {} finished downloads whose file is gone from the list?\n(The files themselves are not touched.)": "Dosyası kaybolan {} bitmiş indirmeyi listeden kaldır?\n(Dosyaların kendisine dokunulmaz.)",
+  "Downloaded: {} · Done: {} · Failed: {} · Time downloading: {}": "İndirildi: {} · Bitti: {} · Başarısız: {} · İndirme süresi: {}",
+  "Extracted {} files": "{} dosya çıkarıldı"
 }

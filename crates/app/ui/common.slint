@@ -9,6 +9,8 @@ export struct DownloadRow {
     name-rtl: bool,
     // file type icon: video, audio, archive, pdf, doc, sheet, slides, text, exe, apk, disc, image, general
     kind: string,
+    // the file name's extension, lower-case ("" when it has none)
+    ext: string,
     category: string,
     queue: string,
     size: string,
@@ -24,6 +26,10 @@ export struct DownloadRow {
     save-to: string,
     referer: string,
     parent: string,
+    duration: string,
+    avgspeed: string,
+    // a finished download whose file was moved or deleted
+    missing: bool,
     // 0 queued, 1 running, 2 paused, 3 complete, 4 error
     state: int,
 }
@@ -47,6 +53,8 @@ export struct Cols {
     saveto: bool,
     referer: bool,
     parent: bool,
+    duration: bool,
+    avgspeed: bool,
 }
 
 // a category in the sidebar
@@ -60,6 +68,13 @@ export struct CatRow {
     unfinished: string,
     finished: string,
     builtin: bool,
+}
+
+// one file of an archive, for the extract dialog
+export struct ZipRow {
+    name: string,
+    size: string,
+    checked: bool,
 }
 
 // one row of a simple two/three column list (logins, server exceptions...)

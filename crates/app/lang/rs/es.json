@@ -437,5 +437,9 @@
  "Ezoo Download now has a version for Windows 7, 8 and 8.1 (32-bit and 64-bit) with everything the program does: its own setup, EzooDownload-Setup-Windows-7-8-8.1.exe.": "Ezoo Download tiene ahora una versión para Windows 7, 8 y 8.1 (32 y 64 bits) con todo lo que hace el programa: su propio instalador, EzooDownload-Setup-Windows-7-8-8.1.exe.",
  "Fewer antivirus warnings: the program no longer looks at the clipboard every second. Windows tells it when something was copied, and it reads the clipboard only when watching it is turned on.": "Menos avisos de los antivirus: el programa ya no mira el portapapeles cada segundo. Windows le avisa cuando se copia algo, y solo lo lee si su vigilancia está activada.",
  "The add-in works in Firefox 115 too (the last Firefox for Windows 7, 8 and 8.1), and asks once for the sites it needs when Firefox does not give them by itself.": "El complemento funciona también en Firefox 115 (el último Firefox para Windows 7, 8 y 8.1) y pide una vez los sitios que necesita cuando Firefox no se los da.",
- "The setup no longer shows an error on its last page on Windows 7, and the setup for Windows 10 and 11 says so when it is opened on an older Windows.": "El instalador ya no muestra un error en su última página en Windows 7, y el de Windows 10 y 11 lo indica cuando se abre en un Windows más antiguo."
+ "The setup no longer shows an error on its last page on Windows 7, and the setup for Windows 10 and 11 says so when it is opened on an older Windows.": "El instalador ya no muestra un error en su última página en Windows 7, y el de Windows 10 y 11 lo indica cuando se abre en un Windows más antiguo.",
+  "No finished download is missing its file.": "Ninguna descarga terminada ha perdido su archivo.",
+  "Remove the {} finished downloads whose file is gone from the list?\n(The files themselves are not touched.)": "¿Quitar de la lista las {} descargas terminadas cuyo archivo ya no está?\n(Los archivos no se tocan.)",
+  "Downloaded: {} · Done: {} · Failed: {} · Time downloading: {}": "Descargado: {} · Terminadas: {} · Fallidas: {} · Tiempo de descarga: {}",
+  "Extracted {} files": "Se extrajeron {} archivos"
 }

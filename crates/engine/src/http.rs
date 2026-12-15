@@ -68,6 +68,32 @@ impl std::fmt::Display for NetDrop {
 }
 impl std::error::Error for NetDrop {}
 
+/// The connection ended, but the file goes on: a server that never said
+/// the size ended its answer early (cut by the network, a proxy or its
+/// own limit) and the end of the stream looked like the file's end. The
+/// byte count arrived is in the error. Not retried: asking again brings
+/// the same cut, and the download must not be listed complete.
+#[derive(Debug)]
+pub struct CutShort(pub u64);
+impl std::fmt::Display for CutShort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the connection ended after {} bytes but the file goes on past them (the server gave no size): the download is cut short, not complete", self.0)
+    }
+}
+impl std::error::Error for CutShort {}
+
+/// The bytes the server sent compressed could not be decoded (damaged
+/// compressed data): asking again brings the same bytes, so this is not
+/// retried like a network failure.
+#[derive(Debug)]
+pub struct DecodeFailed;
+impl std::fmt::Display for DecodeFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the file the server sent compressed could not be decoded")
+    }
+}
+impl std::error::Error for DecodeFailed {}
+
 /// The server answered with an error status.
 #[derive(Debug)]
 pub struct HttpStatus(pub u16);
@@ -124,6 +150,10 @@ pub fn reconnect_delay(n: u32) -> Duration {
 /// download tries again later on its own. Not: a link that expired or a
 /// file that was removed (401/403/404/410), a login, a full disk.
 pub fn is_passing_error(e: &anyhow::Error) -> bool {
+    // a cut-short answer comes back the same way every time: no retry
+    if e.chain().any(|c| c.is::<CutShort>() || c.is::<DecodeFailed>()) {
+        return false;
+    }
     if is_network_error(e) {
         return true;
     }
@@ -301,12 +331,72 @@ fn v4_client() -> Option<Client> {
     c.clone()
 }
 
-/// The client to ask `url` with: IPv4 only for servers that need it.
+/// Site rules (Options > Connection): a site's own proxy, kept here as
+/// the Settings last gave them (the Manager calls `set_site_rules` when
+/// they load and when they are saved). Built clients are cached per host.
+static SITE_RULES: std::sync::LazyLock<Mutex<Vec<crate::config::ServerLimit>>> =
+    std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
+static SITE_CLIENTS: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Client>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+pub fn set_site_rules(rules: Vec<crate::config::ServerLimit>) {
+    *SITE_RULES.lock_ok() = rules;
+    SITE_CLIENTS.lock_ok().clear();
+}
+
+fn site_client_for(host: &str) -> Option<Client> {
+    use crate::config::SiteProxy;
+    let rule = {
+        let rules = SITE_RULES.lock_ok();
+        rules.iter().find(|r| crate::config::host_matches(host, &r.host))?.clone()
+    };
+    if matches!(rule.proxy, SiteProxy::System) {
+        return None;
+    }
+    let mut cache = SITE_CLIENTS.lock_ok();
+    if let Some(c) = cache.get(host) {
+        return Some(c.clone());
+    }
+    let mut b = base_builder().redirect(reqwest::redirect::Policy::none());
+    #[cfg(feature = "legacy")]
+    {
+        b = b.use_rustls_tls();
+    }
+    b = match &rule.proxy {
+        SiteProxy::System => return None,
+        SiteProxy::Direct => b.no_proxy(),
+        SiteProxy::Manual { address, user, password } => {
+            let address = address.trim();
+            if address.is_empty() {
+                return None;
+            }
+            let url = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
+            let mut p = reqwest::Proxy::all(&url).ok()?;
+            if !user.is_empty() {
+                p = p.basic_auth(user, password.as_deref().unwrap_or(""));
+            }
+            b.proxy(p)
+        }
+    };
+    let c = b.build().ok()?;
+    if cache.len() > 64 {
+        cache.clear();
+    }
+    cache.insert(host.to_string(), c.clone());
+    Some(c)
+}
+
+/// The client to ask `url` with: a site rule's own proxy first, then
+/// IPv4 only for servers that need it, then the shared client.
 pub fn client_for(client: &Client, url: &str) -> Client {
-    let v4 = host_of(url).is_some_and(|h| V4_HOSTS.lock_ok().contains(&h));
-    if v4 {
-        if let Some(c) = v4_client() {
+    if let Some(host) = host_of(url) {
+        if let Some(c) = site_client_for(&host) {
             return c;
+        }
+        if V4_HOSTS.lock_ok().contains(&host) {
+            if let Some(c) = v4_client() {
+                return c;
+            }
         }
     }
     client.clone()
@@ -366,11 +456,10 @@ pub fn with_proxy(cmd: &mut std::process::Command) {
     }
 }
 
-fn build_client_family(proxy: &ProxyConfig, ipv4_only: bool) -> anyhow::Result<Client> {
-    if !ipv4_only {
-        *TOOL_PROXY.lock_ok() = proxy.clone();
-    }
-    let mut b = Client::builder()
+/// The builder every client of the program starts from (see
+/// `build_client_family` for what is then added per client).
+fn base_builder() -> reqwest::ClientBuilder {
+    Client::builder()
         // Real separate TCP connections. With HTTP/2 all our
         // "connections" would share one TCP connection and be as slow as one.
         .http1_only()
@@ -379,6 +468,19 @@ fn build_client_family(proxy: &ProxyConfig, ipv4_only: bool) -> anyhow::Result<C
         // refuses lowercase names (HTTP 403, "challenge") even with the
         // browser's own cookies and name (samfw.com and many more)
         .http1_title_case_headers()
+        // never let the library decode a `Content-Encoding` answer itself:
+        // the bytes must stay the server's bytes (ranges refer to them,
+        // and a file that is itself compressed must stay compressed);
+        // decoding a file a server stores compressed happens once, after
+        // the download (manager.rs), where the file's name can exempt it.
+        // (The features are enabled in Cargo.toml only so these calls
+        // exist in every build: another crate turning the library's
+        // decoding on by feature unification would otherwise decode
+        // answers and strip the header before the probe could see it.)
+        .gzip(false)
+        .deflate(false)
+        .brotli(false)
+        .zstd(false)
         .tcp_nodelay(true)
         .connect_timeout(Duration::from_secs(20))
         // a server that takes the connection and then says nothing (no
@@ -388,7 +490,14 @@ fn build_client_family(proxy: &ProxyConfig, ipv4_only: bool) -> anyhow::Result<C
         .pool_max_idle_per_host(64)
         // redirects are followed by `SendOrdered::send_ordered`, which puts
         // "Host" first again on every step (see there)
-        .redirect(reqwest::redirect::Policy::none());
+        .redirect(reqwest::redirect::Policy::none())
+}
+
+fn build_client_family(proxy: &ProxyConfig, ipv4_only: bool) -> anyhow::Result<Client> {
+    if !ipv4_only {
+        *TOOL_PROXY.lock_ok() = proxy.clone();
+    }
+    let mut b = base_builder();
     // Windows 7 / 8 / 8.1: the program's own TLS (TLS 1.3 and today's
     // ciphers); the system's one there is refused by many sites
     #[cfg(feature = "legacy")]
@@ -619,8 +728,12 @@ async fn probe_patient(
     loop {
         let client = &client_for(client, url);
         let answer = match probe_once(client, url, headers, default_ua).await {
-            // refused: over IPv4 (a link for the IP the page saw)
-            Err(e) if matches!(http_status_of(&e), Some(403)) && !wants_captcha(&e) => match (host_of(url), v4_client()) {
+            // refused: over IPv4 (a link for the IP the page saw). A 401 to a
+            // request that sent no login gets the same second ask (signed
+            // addresses made for the other IP family, e.g. iCloud Drive);
+            // a 401 to a login sent stays the login's answer
+            Err(e) if matches!(http_status_of(&e), Some(403 | 401)) && !wants_captcha(&e)
+                && (http_status_of(&e) != Some(401) || headers.auth.as_ref().is_none_or(|(u, _)| u.is_empty())) => match (host_of(url), v4_client()) {
                 (Some(host), Some(v4)) if !V4_HOSTS.lock_ok().contains(&host) => match probe_once(&v4, url, headers, default_ua).await {
                     Ok(p) => {
                         V4_HOSTS.lock_ok().insert(host);
@@ -713,6 +826,32 @@ const MAX_PAGE_HOPS: usize = 5;
 const PAGE_WAIT: Duration = Duration::from_secs(10);
 /// How much of a web page is read to find where it leads.
 const PAGE_PEEK: usize = 256 * 1024;
+
+/// The `Content-Encoding` to undo after a download, if any: the file
+/// comes encoded (a server that stores it compressed and says so), and
+/// the bytes on the wire are decoded once they all arrived, as a browser
+/// does. None when nothing is encoded, when an encoding is unknown here
+/// (the file is then kept as sent), and when the file itself is a
+/// compressed one (`.tar.gz` & co, or sent as `application/gzip`): that
+/// one stays as it came, as in browsers. The returned value is the list
+/// of codings to undo, in the order they were applied.
+pub fn encoding_to_decode(enc: Option<&str>, file_name: &str, content_type: Option<&str>) -> Option<String> {
+    let enc = enc?.trim();
+    if enc.is_empty() {
+        return None;
+    }
+    let lower_name = file_name.to_ascii_lowercase();
+    let ct = content_type.unwrap_or("").to_ascii_lowercase();
+    if lower_name.ends_with(".gz") || lower_name.ends_with(".tgz") || lower_name.ends_with(".svgz") || ct.contains("gzip") {
+        return None;
+    }
+    let tokens: Vec<String> = enc.split(',').map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()).collect();
+    let coding: Vec<&str> = tokens.iter().map(|t| t.as_str()).filter(|t| *t != "identity").collect();
+    if coding.is_empty() || !coding.iter().all(|t| matches!(*t, "gzip" | "deflate" | "br" | "zstd")) {
+        return None;
+    }
+    Some(coding.join(","))
+}
 
 /// A site's "not a robot" check turned the request away (it says so in a
 /// header of its answer).
@@ -866,6 +1005,9 @@ async fn probe_at(
     follow_pages: bool,
 ) -> anyhow::Result<(ProbeResult, Option<reqwest::Response>, Option<PageNext>)> {
     let mut first_refusal: Option<u16> = None;
+    // every way of asking so far was turned away by the site's "not a robot"
+    // check (it is still the answer when no way of asking gets through)
+    let mut all_challenged = true;
     let mut found = None;
     for (with_range, h) in fallbacks(headers) {
         let mut rb = request(client, url, &h, default_ua);
@@ -880,12 +1022,28 @@ async fn probe_at(
         };
         let status = resp.status();
         if status == StatusCode::UNAUTHORIZED {
-            bail!("the server asks for a user name and password (HTTP 401) - use \"Use authorization\" or Options > Site Logins");
+            // with a login sent, this 401 is the login's answer: told at
+            // once. Without one it may be a signed address asked over the
+            // IP family it was not made for (iCloud Drive shares do this):
+            // refused like a 403, and asked over IPv4 by `probe_patient`
+            let sent_login = h.auth.as_ref().is_some_and(|(u, _)| !u.is_empty());
+            if sent_login {
+                bail!("the server asks for a user name and password (HTTP 401) - use \"Use authorization\" or Options > Site Logins");
+            }
+            all_challenged = false;
+            first_refusal.get_or_insert(401);
+            continue;
         }
-        // the site's "not a robot" check: no other way of asking helps
+        // the site's "not a robot" check turned this way of asking away: try
+        // the next way (without the browser's cookies / referrer / name a
+        // download subdomain of a checked site often lets through, though
+        // the page itself is checked). Only when every way is challenged is
+        // it told as the CAPTCHA error below.
         if is_bot_check(&resp) {
-            return Err(anyhow::Error::new(HttpStatus(403)).context(CAPTCHA));
+            first_refusal.get_or_insert(403);
+            continue;
         }
+        all_challenged = false;
         // refused (forbidden, range not allowed, too many requests...): try
         // the next way; anything else is the server's real answer
         if matches!(status.as_u16(), 403 | 406 | 416 | 429) {
@@ -907,7 +1065,19 @@ async fn probe_at(
         break;
     }
     let Some((mut resp, with_range, headers_used)) = found else {
-        return Err(HttpStatus(first_refusal.unwrap_or(403)).into());
+        // challenged every way of asking: the "not a robot" check is the
+        // site's real answer
+        if all_challenged && first_refusal.is_some() {
+            return Err(anyhow::Error::new(HttpStatus(403)).context(CAPTCHA));
+        }
+        let refused = HttpStatus(first_refusal.unwrap_or(403));
+        // refused for want of a login every way: say how to give one (the
+        // status stays on the error, for the IPv4 ask in `probe_patient`)
+        if refused.0 == 401 {
+            return Err(anyhow::Error::new(refused)
+                .context("the server asks for a user name and password (HTTP 401) - use \"Use authorization\" or Options > Site Logins"));
+        }
+        return Err(refused.into());
     };
     let status = resp.status();
     let final_url = resp.url().to_string();
@@ -939,10 +1109,14 @@ async fn probe_at(
     };
 
     let named = h.get(CONTENT_DISPOSITION).is_some();
+    // the name may be plain UTF-8 (some sites, through some browsers, write
+    // it so): `to_str` refuses bytes outside visible ASCII and the name
+    // would be lost to the URL's ("download", a hash...), so read the raw
+    // bytes and decode them as UTF-8, replacing what is not
     let name = h
         .get(CONTENT_DISPOSITION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(filename::from_content_disposition)
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+        .and_then(|v| filename::from_content_disposition(&v))
         .or_else(|| filename::from_url(&final_url))
         .or_else(|| filename::from_url(url))
         .unwrap_or_else(|| "download".into());
@@ -963,17 +1137,29 @@ async fn probe_at(
     }
     // a server that refused a byte range gets one plain connection
     let resumable = resumable && with_range;
+    let content_encoding = {
+        let v: Vec<&str> = h.get_all(reqwest::header::CONTENT_ENCODING).iter().filter_map(|x| x.to_str().ok()).collect();
+        let joined = v.join(", ");
+        (!joined.trim().is_empty()).then_some(joined)
+    };
+    // a layer on the way already decoded the answer (it says so in this
+    // header, and the size it announces is the encoded one): the bytes
+    // that arrive are the file itself, of a size nobody said, and byte
+    // ranges would refer to the encoded stream we no longer see - one
+    // plain connection, no size to promise.
+    let already_decoded = content_encoding.is_none() && h.contains_key("x-content-encoding-over-network");
     let look = ProbeResult {
         headers_used,
         final_url,
         file_name,
-        total_size: if kind == DownloadKind::Hls { None } else { total_size },
-        resumable: kind == DownloadKind::Http && resumable,
+        total_size: if kind == DownloadKind::Hls || already_decoded { None } else { total_size },
+        resumable: kind == DownloadKind::Http && resumable && !already_decoded,
         content_type,
         kind,
         last_modified,
         etag,
         digest: crate::checksum::Expected::from_headers(&h, status == StatusCode::OK).map(|e| e.text()),
+        content_encoding,
     };
     // a small web page where a file was expected: a page that leads on to
     // the file by itself ("your download starts in a moment")?
@@ -1106,6 +1292,137 @@ mod refused_tests {
         assert!(e.is_err());
     }
 
+    /// A site whose "not a robot" check (Cloudflare's `cf-mitigated:
+    /// challenge`) turns away the request carrying the browser's cookie,
+    /// while the same request without it gets the file (a download
+    /// subdomain of a checked site, e.g. Nexus Mods' file server): the
+    /// check must not end the look - the way without the cookie is tried.
+    #[tokio::test]
+    async fn probe_falls_back_when_challenged() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                    let resp = if req.contains("\r\ncookie:") {
+                        "HTTP/1.1 403 Forbidden\r\ncf-mitigated: challenge\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    } else if req.contains("\r\nrange:") {
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-4/5\r\nContent-Length: 5\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\nhello".to_string()
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\nhello".to_string()
+                    };
+                    let _ = s.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        let url = format!("http://{addr}/f.zip");
+        let client = Client::builder().no_proxy().build().unwrap();
+        let headers = RequestHeaders { cookies: Some("cf_bm=1".into()), ..Default::default() };
+        let p = probe(&client, &url, &headers, "UA").await.unwrap();
+        assert_eq!(p.total_size, Some(5));
+        assert!(p.resumable, "without the cookie the server takes ranges");
+        let used = p.headers_used.expect("it worked only without the cookie");
+        assert!(used.cookies.is_none());
+    }
+
+    /// A file name sent in plain UTF-8 (not percent-encoded, not ASCII):
+    /// it reaches the program readable, not as symbols or the URL's name.
+    #[tokio::test]
+    async fn a_utf8_file_name_is_kept() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = s.read(&mut buf).await;
+                    let mut resp = Vec::new();
+                    resp.extend_from_slice(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-4/5\r\nContent-Length: 5\r\nContent-Disposition: attachment; filename=\"");
+                    resp.extend_from_slice("ملف عربي.zip".as_bytes());
+                    resp.extend_from_slice(b"\"\r\nConnection: close\r\n\r\nhello");
+                    let _ = s.write_all(&resp).await;
+                });
+            }
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let p = probe(&client, &format!("http://{addr}/dl?id=9"), &RequestHeaders::default(), "UA").await.unwrap();
+        assert_eq!(p.file_name, "ملف عربي.zip");
+    }
+
+    /// A 401 without a login sent is refused (and asked over IPv4), a 401
+    /// to a login sent is the login's answer, told at once.
+    #[tokio::test]
+    async fn unauthorized_without_a_login_is_asked_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let asked = std::sync::Arc::new(AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let a2 = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { return };
+                let a2 = a2.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = s.read(&mut buf).await;
+                    a2.fetch_add(1, Ordering::Relaxed);
+                    let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                });
+            }
+        });
+        let client = build_client_with(&ProxyConfig { mode: 0, ..Default::default() }).unwrap();
+        let url = format!("http://{addr}/f.zip");
+        let e = probe_patient(&client, &url, &RequestHeaders::default(), "UA", &[]).await.unwrap_err();
+        assert_eq!(http_status_of(&e), Some(401), "{e:#}");
+        assert!(format!("{e:#}").contains("user name and password"), "{e:#}");
+        assert!(asked.load(Ordering::Relaxed) >= 2, "asked again (the other ways, and over IPv4)");
+        // with a login sent: the login's answer, one ask only
+        asked.store(0, Ordering::Relaxed);
+        let logged = RequestHeaders { auth: Some(("u".into(), "p".into())), ..Default::default() };
+        let e = probe_patient(&client, &url, &logged, "UA", &[]).await.unwrap_err();
+        assert!(format!("{e:#}").contains("user name and password"), "{e:#}");
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn probe_sees_the_content_encoding() {
+        use std::io::Write as _;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(b"hello").unwrap();
+        let gz = enc.finish().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { return };
+                let gz = gz.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let _ = s.read(&mut buf).await;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n",
+                        gz.len()
+                    );
+                    let _ = s.write_all(head.as_bytes()).await;
+                    let _ = s.write_all(&gz).await;
+                });
+            }
+        });
+        let client = build_client_with(&ProxyConfig { mode: 0, ..Default::default() }).unwrap();
+        let p = probe(&client, &format!("http://{addr}/f.bin"), &RequestHeaders::default(), "UA").await.unwrap();
+        assert_eq!(p.content_encoding.as_deref(), Some("gzip"));
+        assert_eq!(p.total_size, Some(25), "the encoded size, as sent");
+    }
+
     #[tokio::test]
     async fn probe_falls_back_when_refused() {
         let url = picky_server().await;
@@ -1203,6 +1520,19 @@ mod passing_tests {
         assert!(none.iter().any(|(k, v)| *k == "http_proxy" && v.is_none()));
         assert!(none.iter().any(|(k, v)| *k == "NO_PROXY" && v.as_deref() == Some("*")));
         assert!(env_for(&ProxyConfig { mode: 1, ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn which_encodings_are_decoded() {
+        assert_eq!(encoding_to_decode(Some("gzip"), "f.bin", None).as_deref(), Some("gzip"));
+        assert_eq!(encoding_to_decode(Some("br, gzip"), "f.bin", None).as_deref(), Some("br,gzip"));
+        assert_eq!(encoding_to_decode(Some("identity"), "f.bin", None), None);
+        assert_eq!(encoding_to_decode(Some("compress"), "f.bin", None), None, "unknown here");
+        assert_eq!(encoding_to_decode(None, "f.bin", None), None);
+        assert_eq!(encoding_to_decode(Some("gzip"), "f.tar.gz", None), None, "a compressed file itself");
+        assert_eq!(encoding_to_decode(Some("gzip"), "f.tgz", None), None);
+        assert_eq!(encoding_to_decode(Some("gzip"), "f.bin", Some("application/gzip")), None);
+        assert_eq!(encoding_to_decode(Some("gzip"), "f.bin", Some("application/octet-stream")).as_deref(), Some("gzip"));
     }
 
     #[test]

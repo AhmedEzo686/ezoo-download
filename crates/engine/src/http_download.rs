@@ -8,7 +8,7 @@
 use crate::sync::LockOk;
 use crate::http::SendOrdered;
 use crate::fileio::{make_sparse, set_hidden, write_at};
-use crate::http::{http_status_of, is_network_error, reconnect_delay, request, ConnGuard, HttpStatus, NetDrop, Progress, Shared};
+use crate::http::{http_status_of, is_network_error, reconnect_delay, request, ConnGuard, CutShort, HttpStatus, NetDrop, Progress, Shared};
 use crate::model::RequestHeaders;
 use crate::segments::{self, Segment};
 use anyhow::{anyhow, bail};
@@ -58,6 +58,12 @@ impl std::error::Error for Leave {}
 struct Crew {
     running: u32,
     leaving: u32,
+    /// the most connections ever seen bringing data at once: the server
+    /// proved it allows at least this many, so a limit learned from a
+    /// refusal is never taken below it (two connections were receiving
+    /// while a third waited for its first byte and was refused twice:
+    /// the server allows 2, not the 1 that leaves)
+    peak: u32,
     /// connections the server dropped lately (when, and the bytes of the
     /// whole download then)
     drops: std::collections::VecDeque<(std::time::Instant, u64)>,
@@ -77,6 +83,10 @@ const CLIMB_AFTER: u64 = 60;
 #[derive(Clone)]
 pub struct HttpJob {
     pub url: String,
+    /// other addresses of the same file, each already proved by the
+    /// caller to be this very file: parts can come from them too, with
+    /// none of the own address's sign-in / headers. Empty: own address only.
+    pub mirrors: Vec<String>,
     pub headers: RequestHeaders,
     pub user_agent: String,
     pub total_size: Option<u64>,
@@ -624,8 +634,13 @@ impl Worker {
                 return Err(Cancelled.into());
             }
             let before = self.segs.lock_ok()[idx].pos;
+            // which address this try comes from: the own address and the
+            // mirrors in turn (a segment starts at its own, every failed
+            // try moves to the next - a dead mirror is soon passed over)
+            let n_sources = 1 + self.job.mirrors.len();
+            let source = (idx + attempt as usize + net_tries as usize) % n_sources;
             let outcome = tokio::select! {
-                r = self.fetch_once(idx) => r,
+                r = self.fetch_once(idx, source) => r,
                 _ = self.cancel.cancelled() => return Err(Cancelled.into()),
             };
             match outcome {
@@ -639,6 +654,8 @@ impl Worker {
                 Err(e) if e.is::<Again>() && attempt < 3 => attempt += 1,
                 // another file now: no try brings this one back
                 Err(e) if e.is::<FileChanged>() => return Err(e),
+                // cut short with no size said: asking again brings the same cut
+                Err(e) if e.is::<CutShort>() => return Err(e),
                 Err(e) => {
                     let after = self.segs.lock_ok()[idx].pos;
                     if after > before {
@@ -660,7 +677,10 @@ impl Worker {
                             };
                             let fewer = now.saturating_sub(1).max(1);
                             lower_wanted(&self.progress, self.job.connections.max(1), fewer);
-                            learn(&self.job.url, fewer);
+                            // never learn below what was seen receiving at
+                            // once: the server proved it allows that many
+                            let floor = self.crew.lock_ok().peak.min(now);
+                            learn(&self.job.url, fewer.max(floor));
                             if self.should_leave() {
                                 return Err(Leave.into());
                             }
@@ -689,7 +709,10 @@ impl Worker {
                         };
                         let fewer = now.saturating_sub(1).max(1);
                         lower_wanted(&self.progress, self.job.connections.max(1), fewer);
-                        learn(&self.job.url, fewer);
+                        // never learn below what was seen receiving at
+                        // once: the server proved it allows that many
+                        let floor = self.crew.lock_ok().peak.min(now);
+                        learn(&self.job.url, fewer.max(floor));
                         if self.should_leave() {
                             return Err(Leave.into());
                         }
@@ -754,7 +777,25 @@ impl Worker {
         }
     }
 
-    async fn fetch_once(&self, idx: usize) -> anyhow::Result<()> {
+    /// Does the file go on past `pos` bytes? Asked with one ranged request:
+    /// a 206 starting exactly at `pos` says yes; a 416 (past the end) and
+    /// anything else (no ranges, a refusal, a failure) tells nothing.
+    async fn more_after(&self, url: &str, headers: &RequestHeaders, pos: u64) -> bool {
+        let rb = request(&crate::http::client_for(&self.shared.client(), url), url, headers, &self.job.user_agent)
+            .header(RANGE, format!("bytes={pos}-"));
+        let Ok(resp) = tokio::time::timeout(HEADERS_TIMEOUT, rb.send_ordered()).await else { return false };
+        let Ok(resp) = resp else { return false };
+        if resp.status() != StatusCode::PARTIAL_CONTENT {
+            return false;
+        }
+        resp.headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range)
+            .is_some_and(|(start, _)| start == pos)
+    }
+
+    async fn fetch_once(&self, idx: usize, source: usize) -> anyhow::Result<()> {
         let (start, pos, end) = {
             let table = self.segs.lock_ok();
             (table[idx].start, table[idx].pos, table[idx].end)
@@ -767,17 +808,27 @@ impl Worker {
             Some(limit) if self.segmented => end.min(pos + limit.max(1)),
             _ => end,
         };
+        // this try's address: the own one (with its sign-in and version
+        // name) or a mirror (bare headers, no version name of its own -
+        // the caller proved it the same file, and the size and overlap
+        // checks below keep it honest)
+        let mirror_headers = RequestHeaders::default();
+        let (url, headers): (&str, &RequestHeaders) = if source == 0 {
+            (&self.job.url, &self.job.headers)
+        } else {
+            (&self.job.mirrors[source - 1], &mirror_headers)
+        };
         // the first part of a new download: from the answer kept since the look
-        let opened = if pos == 0 { self.job.check.opening.lock_ok().take() } else { None };
+        let opened = if pos == 0 && source == 0 { self.job.check.opening.lock_ok().take() } else { None };
         let was_opened = opened.is_some();
         // going on inside a part: the last bytes before are asked again and
         // compared with what is on the disk
         let back = if self.segmented && !was_opened { pos.saturating_sub(start).min(OVERLAP) } else { 0 };
-        let version = self.job.check.version.lock_ok().clone();
+        let version = if source == 0 { self.job.check.version.lock_ok().clone() } else { None };
         let mut resp = match opened {
             Some(r) => r,
             None => {
-                let mut rb = request(&crate::http::client_for(&self.shared.client(), &self.job.url), &self.job.url, &self.job.headers, &self.job.user_agent);
+                let mut rb = request(&crate::http::client_for(&self.shared.client(), url), url, headers, &self.job.user_agent);
                 if self.segmented {
                     rb = rb.header(RANGE, format!("bytes={}-{}", pos - back, req_end - 1));
                     if let Some(v) = &version {
@@ -854,6 +905,7 @@ impl Worker {
         let _guard = ConnGuard::new(&self.progress);
         // how fast this connection is compared with the whole download
         let mut window = std::time::Instant::now();
+        let mut peak_seen = 0u32;
         let (mut mine, mut all_before) = (0u64, self.progress.bytes.load(Ordering::Relaxed));
         let mut slow_windows = 0u32;
         // bytes before `pos` still to compare with the disk
@@ -865,6 +917,16 @@ impl Worker {
                 Err(_) => return Err(NetDrop("connection timed out").into()),
             };
             let Some(mut chunk) = chunk else { break };
+            // the most connections bringing data at once (for the learned
+            // limit's floor, see `Crew::peak`)
+            let conns_now = self.progress.connections.load(Ordering::Relaxed);
+            if conns_now > peak_seen {
+                peak_seen = conns_now;
+                let mut c = self.crew.lock_ok();
+                if conns_now > c.peak {
+                    c.peak = conns_now;
+                }
+            }
             if compare > 0 {
                 let k = compare.min(chunk.len() as u64);
                 let at = pos - compare;
@@ -935,9 +997,23 @@ impl Worker {
         }
 
         // the server closed the stream
+        if !self.segmented && self.job.total_size.is_none() && self.job.headers.post.is_none() {
+            // no size was ever said: this end may be the file's end or a
+            // cut (the network, a proxy, the server's own limit). Ask once
+            // for the byte at where it stopped: the file goes on past it,
+            // or it does not (a server that takes no ranges tells nothing,
+            // and the file is finished as it came)
+            let pos = self.segs.lock_ok()[idx].pos;
+            if self.more_after(url, headers, pos).await {
+                return Err(CutShort(pos).into());
+            }
+            let mut table = self.segs.lock_ok();
+            table[idx].end = table[idx].pos; // unknown size: end of stream means done
+            return Ok(());
+        }
         let mut table = self.segs.lock_ok();
         let s = &mut table[idx];
-        if !self.segmented && (self.job.total_size.is_none() || s.end == u64::MAX) {
+        if !self.segmented && s.end == u64::MAX {
             s.end = s.pos; // unknown size: end of stream means done
             return Ok(());
         }

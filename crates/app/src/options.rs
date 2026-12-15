@@ -152,6 +152,9 @@ fn fill(ui: &Ui, d: &SettingsDialog, s: &Settings) {
     d.set_proxy_user(s.proxy_user.clone().into());
     d.set_proxy_password(s.proxy_password.clone().into());
     d.set_proxy_bypass(s.proxy_bypass.clone().into());
+    d.set_aria2_on(s.aria2_on);
+    d.set_aria2_port(if s.aria2_port == 0 { 6800 } else { s.aria2_port } as i32);
+    d.set_aria2_secret(s.aria2_secret.clone().unwrap_or_default().into());
     // Logins
     d.set_login_current(-1);
     d.set_login_site(SharedString::new());
@@ -256,6 +259,12 @@ fn read(ui: &Ui, d: &SettingsDialog, mut s: Settings) -> Result<Settings, String
     s.proxy_user = d.get_proxy_user().trim().to_string();
     s.proxy_password = d.get_proxy_password().to_string();
     s.proxy_bypass = d.get_proxy_bypass().trim().to_string();
+    s.aria2_on = d.get_aria2_on();
+    s.aria2_port = d.get_aria2_port().clamp(1024, 65535) as u16;
+    s.aria2_secret = {
+        let v = d.get_aria2_secret().trim().to_string();
+        (!v.is_empty()).then_some(v)
+    };
     // Lists
     {
         let l = ui.options_lists.borrow();
@@ -403,12 +412,47 @@ pub(crate) fn wire(ui: &Ui) {
             {
                 let mut l = ui2.options_lists.borrow_mut();
                 let conns = d.get_server_conns().clamp(1, 64) as u32;
-                match l.servers.iter_mut().find(|s| s.host.eq_ignore_ascii_case(&host)) {
-                    Some(s) => s.connections = conns,
-                    None => l.servers.push(ServerLimit { host, connections: conns }),
+                let ua = d.get_server_user_agent().trim().to_string();
+                let headers: Vec<(String, String)> = d
+                    .get_server_headers()
+                    .split(';')
+                    .filter_map(|part| {
+                        let (k, v) = part.split_once(':')?;
+                        let k = k.trim();
+                        (!k.is_empty()).then(|| (k.to_string(), v.trim().to_string()))
+                    })
+                    .collect();
+                let proxy = match d.get_server_proxy_kind() {
+                    1 => swiftget_engine::config::SiteProxy::Direct,
+                    2 => swiftget_engine::config::SiteProxy::Manual {
+                        address: d.get_server_proxy().trim().to_string(),
+                        user: d.get_server_proxy_user().trim().to_string(),
+                        password: {
+                            let p = d.get_server_proxy_pass().to_string();
+                            (!p.is_empty()).then_some(p)
+                        },
+                    },
+                    _ => swiftget_engine::config::SiteProxy::System,
+                };
+                let mut rule = ServerLimit {
+                    host,
+                    connections: conns,
+                    user_agent: (!ua.is_empty()).then_some(ua),
+                    headers,
+                    proxy,
+                };
+                match l.servers.iter_mut().find(|s| s.host.eq_ignore_ascii_case(&rule.host)) {
+                    Some(s) => *s = rule,
+                    None => l.servers.push(std::mem::take(&mut rule)),
                 }
             }
             d.set_server_host(SharedString::new());
+            d.set_server_user_agent(SharedString::new());
+            d.set_server_headers(SharedString::new());
+            d.set_server_proxy_kind(0);
+            d.set_server_proxy(SharedString::new());
+            d.set_server_proxy_user(SharedString::new());
+            d.set_server_proxy_pass(SharedString::new());
             d.set_message(SharedString::new());
             show_lists(&ui2, &d);
         });
@@ -426,6 +470,39 @@ pub(crate) fn wire(ui: &Ui) {
             }
             d.set_server_current(-1);
             show_lists(&ui2, &d);
+        });
+    }
+    {
+        let ui2 = ui.clone();
+        d.on_server_pick(move |i| {
+            let Some(d) = ui2.settings_dlg.upgrade() else { return };
+            let Some(rule) = ui2.options_lists.borrow().servers.get(i.max(0) as usize).cloned() else { return };
+            d.set_server_host(rule.host.clone().into());
+            d.set_server_conns(rule.connections.clamp(1, 64) as i32);
+            d.set_server_user_agent(rule.user_agent.unwrap_or_default().into());
+            d.set_server_headers(
+                rule.headers.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("; ").into(),
+            );
+            match &rule.proxy {
+                swiftget_engine::config::SiteProxy::System => {
+                    d.set_server_proxy_kind(0);
+                    d.set_server_proxy(SharedString::new());
+                    d.set_server_proxy_user(SharedString::new());
+                    d.set_server_proxy_pass(SharedString::new());
+                }
+                swiftget_engine::config::SiteProxy::Direct => {
+                    d.set_server_proxy_kind(1);
+                    d.set_server_proxy(SharedString::new());
+                    d.set_server_proxy_user(SharedString::new());
+                    d.set_server_proxy_pass(SharedString::new());
+                }
+                swiftget_engine::config::SiteProxy::Manual { address, user, password } => {
+                    d.set_server_proxy_kind(2);
+                    d.set_server_proxy(address.clone().into());
+                    d.set_server_proxy_user(user.clone().into());
+                    d.set_server_proxy_pass(password.clone().unwrap_or_default().into());
+                }
+            }
         });
     }
     {

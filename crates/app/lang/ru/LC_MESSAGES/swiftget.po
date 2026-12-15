@@ -1605,3 +1605,96 @@ msgstr "Ezoo Download бесплатный и без рекламы. Если о
 
 msgid "Hide"
 msgstr "Скрыть"
+
+msgid "Download duration"
+msgstr "Длительность загрузки"
+
+msgid "Average speed"
+msgstr "Средняя скорость"
+
+msgid "Delete entries whose file is gone…"
+msgstr "Удалить записи, чей файл отсутствует…"
+
+msgid "As in Options"
+msgstr "Как в настройках"
+
+msgid "Site rules: a server's own connections, name, headers and proxy"
+msgstr "Правила сайта: свои подключения, имя, заголовки и прокси сервера"
+
+msgid "User-Agent"
+msgstr "User-Agent"
+
+msgid "Headers"
+msgstr "Заголовки"
+
+msgid "host:port or URL"
+msgstr "хост:порт или URL"
+
+msgid "this site only (blank = as in Options)"
+msgstr "только этот сайт (пусто = как в настройках)"
+
+msgid "This proxy:"
+msgstr "Этот прокси:"
+
+msgid "Proxy"
+msgstr "Прокси"
+
+msgid "Site"
+msgstr "Сайт"
+
+msgid "Done / failed"
+msgstr "Завершено / ошибок"
+
+msgid "By site:"
+msgstr "По сайтам:"
+
+msgid "These numbers stay on this computer."
+msgstr "Эти цифры остаются на этом компьютере."
+
+msgid "By category:"
+msgstr "По категориям:"
+
+msgid "Statistics"
+msgstr "Статистика"
+
+msgid "Other addresses of the same file, one per line (optional)"
+msgstr "Другие адреса того же файла, по одному в строке (необязательно)"
+
+msgid "Mirrors"
+msgstr "Зеркала"
+
+msgid "Extract"
+msgstr "Извлечь"
+
+msgid "Tick at least one file"
+msgstr "Отметьте хотя бы один файл"
+
+msgid "Extract files…"
+msgstr "Извлечь файлы…"
+
+msgid "Files in the archive:"
+msgstr "Файлы в архиве:"
+
+msgid "Into: {}"
+msgstr "В: {}"
+
+msgid "Extracting…"
+msgstr "Извлечение…"
+
+msgid "Extract files from {}"
+msgstr "Извлечь файлы из {}"
+
+msgid "blank = made for you"
+msgstr "пусто = создастся для вас"
+
+msgid "Let aria2 programs add downloads here (this computer only)"
+msgstr "Разрешить программам aria2 добавлять загрузки сюда (только этот компьютер)"
+
+msgid "Secret"
+msgstr "Секрет"
+
+msgid "aria2 RPC (for AriaNg and other aria2 tools)"
+msgstr "aria2 RPC (для AriaNg и других инструментов aria2)"
+
+msgid "Point AriaNg at http://127.0.0.1:<port>/jsonrpc with token:<secret>."
+msgstr "Направьте AriaNg на http://127.0.0.1:<port>/jsonrpc с token:<secret>."

@@ -41,6 +41,8 @@ struct Entry {
     speed: SpeedMeter,
     /// bytes counted for the download quota so far
     quota_prev: u64,
+    /// when the running time was last counted into `active_secs` (runtime)
+    active_mark: Option<Instant>,
 }
 
 /// Things that happened, for sounds and messages in the app.
@@ -54,6 +56,64 @@ pub enum Event {
     QuotaReached,
     /// the queue wants this finished file opened
     OpenFile(DownloadId),
+}
+
+/// What the Statistics window shows, kept in `stats.json` next to the
+/// list: counted at every download's end, so taking a download off the
+/// list does not take it out of the numbers. Never leaves this computer.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+pub(crate) struct BucketStats {
+    pub bytes: u64,
+    pub done: u32,
+    pub failed: u32,
+    pub active_secs: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone)]
+struct Stats {
+    hosts: BTreeMap<String, BucketStats>,
+    categories: BTreeMap<String, BucketStats>,
+}
+
+impl Stats {
+    fn record(&mut self, host: &str, category: &str, bytes: u64, active_secs: u64, finished: bool) {
+        for (map, key) in [(&mut self.hosts, host), (&mut self.categories, category)] {
+            let e = map.entry(key.to_string()).or_default();
+            e.bytes += bytes;
+            e.active_secs += active_secs;
+            if finished {
+                e.done += 1;
+            } else {
+                e.failed += 1;
+            }
+        }
+    }
+    fn rows(map: &BTreeMap<String, BucketStats>) -> Vec<crate::model::StatsRow> {
+        let mut v: Vec<crate::model::StatsRow> = map
+            .iter()
+            .map(|(name, s)| crate::model::StatsRow {
+                name: name.clone(),
+                bytes: s.bytes,
+                done: s.done,
+                failed: s.failed,
+                active_secs: s.active_secs,
+            })
+            .collect();
+        v.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+        v
+    }
+    fn view(&self) -> crate::model::StatsView {
+        let hosts = Self::rows(&self.hosts);
+        let total = |f: &dyn Fn(&BucketStats) -> u64| self.hosts.values().map(f).sum::<u64>();
+        crate::model::StatsView {
+            total_bytes: total(&|s| s.bytes),
+            done: total(&|s| s.done as u64) as u32,
+            failed: total(&|s| s.failed as u64) as u32,
+            active_secs: total(&|s| s.active_secs),
+            hosts,
+            categories: Self::rows(&self.categories),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -77,6 +137,10 @@ struct Inner {
     completed: Vec<DownloadId>,
     exit_requested: bool,
     when_all_done: AfterDone,
+    /// "when done" actions of downloads / queues that already finished,
+    /// waiting for everything else to finish too (a download's own
+    /// "turn off when done" must not cut the others off)
+    pending_done: Vec<AfterDone>,
     all_done_seen_active: bool,
     events: Vec<Event>,
     /// shut down / sleep / hibernate waiting for the countdown window
@@ -88,6 +152,8 @@ struct Inner {
     quota_blocked: bool,
     /// queues started (by hand or by their schedule) whose "when done" is armed
     queue_armed: HashSet<u64>,
+    /// Statistics (see `Stats`): counted at every download's end
+    stats: Stats,
 }
 
 pub struct Manager {
@@ -110,6 +176,8 @@ pub struct Manager {
     /// nobody uses the computer)
     limit_now: std::sync::atomic::AtomicU64,
     ticks: std::sync::atomic::AtomicU64,
+    /// the aria2 RPC server task (Some while it listens)
+    aria2_task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 /// What a running torrent shows in its window.
@@ -172,8 +240,15 @@ fn same_file(p: &ProbeResult, size: Option<u64>) -> anyhow::Result<()> {
 impl Manager {
     pub fn new(rt: Handle, data_dir: PathBuf) -> anyhow::Result<Arc<Manager>> {
         std::fs::create_dir_all(&data_dir)?;
-        let settings = Settings::load(&data_dir.join("settings.json"));
+        let mut settings = Settings::load(&data_dir.join("settings.json"));
+        if settings.aria2_on && settings.aria2_secret.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            settings.aria2_secret = Some(crate::secret::random_token());
+            let _ = settings.save(&data_dir.join("settings.json"));
+        }
         ytdlp::set_mp3_kbps(settings.mp3_kbps);
+        // sites with a proxy of their own (Connection > Site rules)
+        crate::http::set_site_rules(settings.server_limits.clone());
+        let stats: Stats = store::read_json_kept(&data_dir.join("stats.json")).unwrap_or_default();
         // sites that allowed only a few connections ("too many requests")
         if let Ok(text) = std::fs::read_to_string(data_dir.join("server-limits.json")) {
             // {"site": [connections, when]}
@@ -214,6 +289,7 @@ impl Manager {
                     task: None,
                     speed: SpeedMeter::default(),
                     quota_prev: 0,
+                    active_mark: None,
                 },
             );
         }
@@ -230,6 +306,7 @@ impl Manager {
                 completed: Vec::new(),
                 exit_requested: false,
                 when_all_done: AfterDone::Nothing,
+                pending_done: Vec::new(),
                 all_done_seen_active: false,
                 events: Vec::new(),
                 power_request: None,
@@ -238,6 +315,7 @@ impl Manager {
                 quota_blocked: false,
                 retry_waiting: false,
                 queue_armed: HashSet::new(),
+                stats,
             }),
             settings: RwLock::new(settings),
             shared,
@@ -250,7 +328,9 @@ impl Manager {
             torrent_live: Mutex::new(HashMap::new()),
             limit_now: std::sync::atomic::AtomicU64::new(u64::MAX),
             ticks: std::sync::atomic::AtomicU64::new(0),
+            aria2_task: Mutex::new(None),
         });
+        mgr.restart_aria2();
 
         for q in startup_queues {
             mgr.start_queue(q);
@@ -272,7 +352,14 @@ impl Manager {
         self.settings.read_ok().clone()
     }
 
-    pub fn set_settings(self: &Arc<Self>, s: Settings) -> anyhow::Result<()> {
+    pub fn set_settings(self: &Arc<Self>, mut s: Settings) -> anyhow::Result<()> {
+        let aria2_was = {
+            let cur = self.settings.read_ok();
+            (cur.aria2_on, cur.aria2_port, cur.aria2_secret.clone())
+        };
+        if s.aria2_on && s.aria2_secret.as_deref().is_none_or(|x| x.trim().is_empty()) {
+            s.aria2_secret = Some(crate::secret::random_token());
+        }
         let before = self.settings.read_ok().connections();
         if s.connections() != before {
             // Options > connections: every download that is not finished takes
@@ -299,11 +386,49 @@ impl Manager {
             self.shared.set_client(build_client_with(&proxy)?);
             *self.proxy.lock_ok() = proxy;
         }
+        crate::http::set_site_rules(s.server_limits.clone());
+        let aria2_now = (s.aria2_on, s.aria2_port, s.aria2_secret.clone());
         s.save(&self.data_dir.join("settings.json"))?;
         s.create_folders();
         *self.settings.write_ok() = s;
+        if aria2_now != aria2_was {
+            self.restart_aria2();
+        }
         self.pump();
         Ok(())
+    }
+
+    /// (Re)start the aria2 RPC server from the settings now in force:
+    /// stop the old one, listen again when it is on.
+    fn restart_aria2(self: &Arc<Self>) {
+        if let Some(h) = self.aria2_task.lock_ok().take() {
+            h.abort();
+        }
+        let s = self.settings();
+        if s.aria2_on {
+            let secret = s.aria2_secret.clone().unwrap_or_default();
+            let port = if s.aria2_port == 0 { 6800 } else { s.aria2_port };
+            *self.aria2_task.lock_ok() = Some(crate::aria2::spawn(self.clone(), port, secret));
+        }
+    }
+
+    /// Add a download and give its aria2 GID (its id, in hex).
+    pub fn add_gid(self: &Arc<Self>, req: NewDownload) -> String {
+        format!("{:016x}", self.add(req))
+    }
+
+    /// A .torrent received as bytes (aria2.addTorrent): kept in our own
+    /// folder, then added like a torrent file from the disk.
+    pub fn add_torrent_bytes(self: &Arc<Self>, bytes: &[u8]) -> anyhow::Result<String> {
+        let dir = self.data_dir.join("torrents").join("from-aria2");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{}.torrent", crate::secret::random_token()));
+        std::fs::write(&path, bytes)?;
+        Ok(self.add_gid(NewDownload {
+            url: path.to_string_lossy().into_owned(),
+            start: true,
+            ..Default::default()
+        }))
     }
 
     pub fn runtime(&self) -> &Handle {
@@ -316,7 +441,7 @@ impl Manager {
     pub async fn probe(&self, url: &str, headers: &RequestHeaders) -> anyhow::Result<ProbeResult> {
         let (ua, headers) = {
             let s = self.settings.read_ok();
-            (s.user_agent.clone(), with_login(&s, url, headers))
+            (s.user_agent.clone(), with_site_rule(&s, url, &with_login(&s, url, headers)))
         };
         if crate::ftp::is_ftp(url) {
             return ftp_probe(url, &headers).await;
@@ -450,6 +575,7 @@ impl Manager {
             }
         }
         let early = req.early;
+        let mirrors = clean_mirrors(&req.mirrors, &url);
         let rec = DownloadRecord {
             id,
             url,
@@ -477,6 +603,7 @@ impl Manager {
             speed_limit_kb: None,
             on_complete: AfterDone::Nothing,
             downloaded: 0,
+            active_secs: 0,
             parts_total: 0,
             parts_done: 0,
             status: if req.start { Status::Queued } else { Status::Paused },
@@ -507,8 +634,21 @@ impl Manager {
                 .checksum
                 .as_deref()
                 .and_then(crate::checksum::Expected::parse)
-                .or_else(|| probe.as_ref().and_then(|p| p.digest.as_deref()).and_then(crate::checksum::Expected::parse))
+                // a digest the server sent is of the bytes it sent: when
+                // those are decoded after the download, it would not match
+                .or_else(|| {
+                    probe.as_ref().and_then(|p| {
+                        crate::http::encoding_to_decode(p.content_encoding.as_deref(), &p.file_name, p.content_type.as_deref())
+                            .is_none()
+                            .then(|| p.digest.as_deref())
+                            .flatten()
+                    }).and_then(crate::checksum::Expected::parse)
+                })
                 .map(|e| e.text()),
+            content_encoding: probe.as_ref().and_then(|p| {
+                crate::http::encoding_to_decode(p.content_encoding.as_deref(), &p.file_name, p.content_type.as_deref())
+            }),
+            mirrors,
             replace_file: replace,
             subs: req.subs.clone().filter(|s| !s.trim().is_empty()),
         };
@@ -532,6 +672,7 @@ impl Manager {
                 task: None,
                 speed: SpeedMeter::default(),
                 quota_prev: 0,
+                active_mark: None,
             },
         );
         inner.dirty = true;
@@ -855,6 +996,10 @@ impl Manager {
             e.rec.checksum = crate::checksum::Expected::parse(&c).map(|x| x.text());
         }
         e.rec.headers.auth = d.auth.filter(|(u, _)| !u.trim().is_empty());
+        if let Some(mirrors) = &d.mirrors {
+            let own = e.rec.url.clone();
+            e.rec.mirrors = clean_mirrors(mirrors, &own);
+        }
         inner.dirty = true;
         Ok(())
     }
@@ -1205,6 +1350,88 @@ impl Manager {
         let mut inner = self.inner.lock_ok();
         inner.entries.retain(|_, e| e.rec.status != Status::Completed);
         inner.dirty = true;
+    }
+
+    /// Finished downloads whose file is gone (folder still there): how many
+    /// entries the list would lose. Checked when asked, never in the
+    /// background (a folder on a sleeping drive must not look "missing").
+    pub fn missing_count(&self) -> usize {
+        self.inner.lock_ok().entries.values().filter(|e| e.rec.file_missing()).count()
+    }
+
+    /// Take the finished downloads whose file is gone off the list.
+    /// Entries only: no file is ever deleted here.
+    pub fn remove_missing(&self) {
+        let mut inner = self.inner.lock_ok();
+        inner.entries.retain(|_, e| !e.rec.file_missing());
+        inner.dirty = true;
+    }
+
+    /// The Statistics window's numbers (counted at every download's end,
+    /// kept in stats.json next to the list, on this computer only).
+    pub fn statistics(&self) -> crate::model::StatsView {
+        self.inner.lock_ok().stats.view()
+    }
+
+    /// Forget every number Statistics counted.
+    pub fn reset_statistics(&self) {
+        self.inner.lock_ok().stats = Stats::default();
+        let _ = store::write_json_atomic(&self.data_dir.join("stats.json"), &Stats::default());
+    }
+
+    /// Where a download's .zip lives for listing/extraction: its final
+    /// address, the headers that worked, the User-Agent and its size.
+    async fn zip_source(&self, rec: &DownloadRecord) -> anyhow::Result<(String, RequestHeaders, String, u64)> {
+        let settings = self.settings();
+        let p = self.probe(&rec.url, &rec.headers).await?;
+        let total = p.total_size.ok_or_else(|| anyhow!("the server did not say the size - its zip cannot be listed"))?;
+        let headers = p.headers_used.unwrap_or_else(|| {
+            with_site_rule(&settings, &rec.url, &with_login(&settings, &rec.url, &rec.headers))
+        });
+        Ok((p.final_url, headers, settings.user_agent.clone(), total))
+    }
+
+    /// The files inside a downloaded .zip, without downloading more of
+    /// it than its list (see `remotezip`).
+    pub async fn zip_entries(&self, id: DownloadId) -> anyhow::Result<Vec<crate::remotezip::RemoteEntry>> {
+        let rec = {
+            let inner = self.inner.lock_ok();
+            inner.entries.get(&id).map(|e| e.rec.clone()).ok_or_else(|| anyhow!("download not found"))?
+        };
+        let (url, headers, ua, total) = self.zip_source(&rec).await?;
+        crate::remotezip::list_zip(&self.shared.client(), &url, &headers, &ua, total).await
+    }
+
+    /// Unpack the named files of a downloaded .zip into `dest_dir`
+    /// (their folders inside it are kept; a name already there is
+    /// numbered, never replaced). Returns how many were unpacked.
+    pub async fn extract_zip_entries(
+        &self,
+        id: DownloadId,
+        names: &[String],
+        dest_dir: &Path,
+    ) -> anyhow::Result<usize> {
+        let rec = {
+            let inner = self.inner.lock_ok();
+            inner.entries.get(&id).map(|e| e.rec.clone()).ok_or_else(|| anyhow!("download not found"))?
+        };
+        let (url, headers, ua, total) = self.zip_source(&rec).await?;
+        let client = self.shared.client();
+        let entries = crate::remotezip::list_zip(&client, &url, &headers, &ua, total).await?;
+        let mut done = 0usize;
+        for e in entries.iter().filter(|e| names.iter().any(|n| n == &e.name)) {
+            let Some(rel) = crate::unzip::inside(dest_dir, &e.name) else { continue };
+            let dest = if rel.exists() {
+                let Some(fname) = rel.file_name() else { continue };
+                let parent = rel.parent().unwrap_or(dest_dir);
+                parent.join(filename::unique_name(parent, &fname.to_string_lossy()))
+            } else {
+                rel
+            };
+            crate::remotezip::extract_entry(&client, &url, &headers, &ua, e, &dest, &CancellationToken::new()).await?;
+            done += 1;
+        }
+        Ok(done)
     }
 
     /// Start a failed/finished download again from zero.
@@ -1586,6 +1813,7 @@ impl Manager {
             p.waiting.store(false, Ordering::Relaxed);
         }
         self.relink.lock_ok().remove(&id);
+        let mut stats_save: Option<Stats> = None;
         {
             let mut inner = self.inner.lock_ok();
             let mut finished = false;
@@ -1642,6 +1870,22 @@ impl Manager {
                         }
                     }
                 }
+                // Statistics: counted now, at the end, so taking the
+                // download off the list later keeps it in the numbers
+                if finished || failed {
+                    let (host, category, bytes, secs) = {
+                        let r = &e.rec;
+                        (
+                            http_download::site_of(r.final_url.as_deref().unwrap_or(&r.url))
+                                .unwrap_or_else(|| "—".into()),
+                            r.category.clone(),
+                            r.downloaded,
+                            r.active_secs,
+                        )
+                    };
+                    inner.stats.record(&host, &category, bytes, secs, finished);
+                    stats_save = Some(inner.stats.clone());
+                }
             }
             // subtitles chosen for this very video (the add-in's "With subtitles")
             let own_subs = if finished { inner.entries.get(&id).and_then(|e| e.rec.subs.clone().map(|s| (e.rec.clone(), s))) } else { None };
@@ -1687,11 +1931,20 @@ impl Manager {
             }
             inner.dirty = true;
             drop(inner);
+            if let Some(st) = &stats_save {
+                let _ = store::write_json_atomic(&self.data_dir.join("stats.json"), st);
+            }
             if action != AfterDone::Nothing {
-                self.after_done(action);
+                // this download's own "when done" (turn off, exit...):
+                // it waits for everything else too, instead of cutting
+                // the downloads still running off
+                let mut inner = self.inner.lock_ok();
+                inner.pending_done.push(action);
+                inner.all_done_seen_active = true;
             }
         }
         self.pump();
+        self.check_all_done();
     }
 
     /// It can go on from where it stopped (a later try keeps what it has).
@@ -1708,6 +1961,58 @@ impl Manager {
         inner.dirty = true;
     }
 
+    /// The download's mirrors proved to be this very file: each takes
+    /// byte ranges, has the same size, and its bytes at the start, the
+    /// middle and the end are the very bytes of the download's own
+    /// address. Others are left out (and the download goes on without).
+    async fn verified_mirrors(&self, rec: &DownloadRecord, settings: &Settings) -> Vec<String> {
+        if rec.mirrors.is_empty() || !rec.resumable {
+            return Vec::new();
+        }
+        let Some(total) = rec.total_size.filter(|t| *t > 0) else { return Vec::new() };
+        let client = self.shared.client();
+        let own = rec.request_url().to_string();
+        let ua = &settings.user_agent;
+        let win = 64 * 1024u64.min(total);
+        let ranges = [(0u64, win), (total / 2 - win / 2, total / 2 - win / 2 + win), (total - win, total)];
+        let mut own_samples = Vec::new();
+        for &(s, e) in &ranges {
+            match fetch_range(&client, &own, &rec.headers, ua, s, e).await {
+                Some(b) => own_samples.push(b),
+                None => return Vec::new(),
+            }
+        }
+        let mut out = Vec::new();
+        for m in &rec.mirrors {
+            let bare = RequestHeaders::default();
+            let Some(p) = tokio::time::timeout(
+                Duration::from_secs(30),
+                http::probe(&http::client_for(&client, m), m, &bare, ua),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            else { continue };
+            if !p.resumable || p.total_size != Some(total) {
+                continue;
+            }
+            let mut same = true;
+            for (i, &(s, e)) in ranges.iter().enumerate() {
+                match fetch_range(&client, m, &bare, ua, s, e).await {
+                    Some(b) if b == own_samples[i] => {}
+                    _ => {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if same {
+                out.push(m.clone());
+            }
+        }
+        out
+    }
+
     async fn run_download(self: &Arc<Self>, id: DownloadId, cancel: CancellationToken) -> anyhow::Result<()> {
         let settings = self.settings();
         let (mut rec, segs, audio_segs, progress, limiter) = {
@@ -1718,7 +2023,7 @@ impl Manager {
         if let Some(q) = rec.pick_quality.clone() {
             self.resolve_pick(id, &mut rec, &q, &cancel).await?;
         }
-        rec.headers = with_login(&settings, &rec.url, &rec.headers);
+        rec.headers = with_site_rule(&settings, &rec.url, &with_login(&settings, &rec.url, &rec.headers));
         rec.connections = settings.connections_for(&rec.url, rec.connections);
         if rec.clip.is_some() && rec.kind != DownloadKind::Torrent {
             return self.run_clip(id, rec, progress, limiter, cancel, &settings).await;
@@ -1783,7 +2088,12 @@ impl Manager {
             }
         }
         rec.etag = p.etag.clone().or(rec.etag.take());
-        if rec.checksum.is_none() {
+        // the encoding to undo after the download (None: kept as sent)
+        rec.content_encoding =
+            crate::http::encoding_to_decode(p.content_encoding.as_deref(), &p.file_name, p.content_type.as_deref());
+        if rec.checksum.is_none() && rec.content_encoding.is_none() {
+            // a digest the server sent is of the bytes it sent: when those
+            // are decoded after the download, it would not match
             rec.checksum = p.digest.as_deref().and_then(crate::checksum::Expected::parse).map(|e| e.text());
         }
         // the server only took the request without the browser's cookies /
@@ -1854,8 +2164,11 @@ impl Manager {
         let part = rec.part_path();
         match rec.kind {
             DownloadKind::Http => {
+                // mirrors proved to be this very file (see `verified_mirrors`)
+                let mirrors = self.verified_mirrors(&rec, &settings).await;
                 let job = HttpJob {
                     url: rec.request_url().to_string(),
+                    mirrors,
                     headers: rec.headers.clone(),
                     user_agent: settings.user_agent.clone(),
                     total_size: rec.total_size,
@@ -1884,6 +2197,35 @@ impl Manager {
                         *segs.lock_ok() = segments_for_holes(total, &holes);
                         progress.bytes.fetch_sub(missing.min(progress.bytes.load(Ordering::Relaxed)), Ordering::Relaxed);
                         http_download::run(self.shared.clone(), job, segs, progress.clone(), cancel.clone()).await?;
+                    }
+                }
+                // the server sent the file compressed (it stored it so and
+                // said so): the bytes are all here, undo the encoding now,
+                // as a browser does on arrival. Damaged compressed data
+                // fails the download; the encoded part file stays.
+                if let Some(enc) = rec.content_encoding.clone() {
+                    let (p2, c2) = (part.clone(), cancel.clone());
+                    let decoded = match tokio::task::spawn_blocking(move || decompress_part(&p2, &enc, &c2)).await {
+                        Ok(r) => r?,
+                        Err(_) => anyhow::bail!("decoding the file the server sent compressed could not finish"),
+                    };
+                    rec.total_size = Some(decoded);
+                    progress.bytes.store(decoded, Ordering::Relaxed);
+                    self.update(id, move |x| x.total_size = Some(decoded));
+                    eprintln!("{}: decoded ({})", rec.file_name, rec.content_encoding.as_deref().unwrap_or_default());
+                }
+                // a finished .zip is tested before it counts as done: a
+                // server (or a proxy) that sent wrong bytes leaves a file
+                // that only fails when opened. A damaged archive fails
+                // the download (the part file stays, resumable), one in a
+                // format this program can't read passes untested.
+                if filename::extension(&rec.file_name) == "zip" {
+                    let p2 = part.clone();
+                    match tokio::task::spawn_blocking(move || crate::unzip::verify_zip(&p2)).await {
+                        Ok(Ok(true)) => {}
+                        Ok(Ok(false)) => eprintln!("{}: archive not tested (a format this program can't read)", rec.file_name),
+                        Ok(Err(e)) => return Err(e.context("the downloaded archive is damaged")),
+                        Err(_) => return Err(anyhow!("the archive check could not finish")),
                     }
                 }
             }
@@ -2547,6 +2889,7 @@ impl Manager {
 
             let video_job = HttpJob {
                 url: vp.final_url.clone(),
+                mirrors: Vec::new(),
                 headers: rec.headers.clone(),
                 user_agent: ua.clone(),
                 total_size: vp.total_size,
@@ -2662,9 +3005,22 @@ impl Manager {
                     m.samples.clear();
                     m.value = 0.0;
                     m.steady = 0.0;
+                    e.active_mark = None;
                     continue;
                 }
                 any_running = true;
+                // seconds actually spent downloading (the 200 ms tick, so
+                // count whole seconds and keep the remainder in the mark)
+                match e.active_mark {
+                    Some(mark) => {
+                        let whole = now.duration_since(mark).as_secs();
+                        if whole > 0 {
+                            e.rec.active_secs += whole;
+                            e.active_mark = Some(mark + Duration::from_secs(whole));
+                        }
+                    }
+                    None => e.active_mark = Some(now),
+                }
                 // a restart/resume can make the counter jump back: start over
                 if m.samples.back().map(|(_, b)| bytes < *b).unwrap_or(false) {
                     m.samples.clear();
@@ -2768,12 +3124,13 @@ impl Manager {
         self.inner.lock_ok().quota_log.iter().map(|(_, b)| *b).sum()
     }
 
-    /// Downloads > "When all downloads finish": fire once everything that was
-    /// running or waiting is done.
+    /// "When all downloads finish" and the "when done" actions downloads
+    /// and queues already finished left waiting: fire once everything
+    /// that was running or waiting is done.
     fn check_all_done(self: &Arc<Self>) {
-        let action = {
+        let actions: Vec<AfterDone> = {
             let mut inner = self.inner.lock_ok();
-            if inner.when_all_done == AfterDone::Nothing {
+            if inner.when_all_done == AfterDone::Nothing && inner.pending_done.is_empty() {
                 return;
             }
             let busy = inner
@@ -2788,9 +3145,13 @@ impl Manager {
                 return;
             }
             inner.all_done_seen_active = false;
-            std::mem::take(&mut inner.when_all_done)
+            let mut v = vec![std::mem::take(&mut inner.when_all_done)];
+            v.extend(std::mem::take(&mut inner.pending_done));
+            v.into_iter().filter(|a| *a != AfterDone::Nothing).collect()
         };
-        self.after_done(action);
+        for action in actions {
+            self.after_done(action);
+        }
     }
 
     /// Every queue's own schedule (start / stop times, days, once on a date),
@@ -2843,7 +3204,13 @@ impl Manager {
         }
         for q in done {
             if let Some(def) = queues.iter().find(|d| d.id == q) {
-                self.after_done(def.after_done);
+                if def.after_done != AfterDone::Nothing {
+                    // a queue's "when done" waits for the downloads
+                    // outside the queue too (see `check_all_done`)
+                    let mut inner = self.inner.lock_ok();
+                    inner.pending_done.push(def.after_done);
+                    inner.all_done_seen_active = true;
+                }
             }
         }
     }
@@ -3012,6 +3379,8 @@ fn view_of(e: &Entry, with_parts: bool) -> DownloadView {
         error: e.rec.error.clone(),
         total_size: e.rec.total_size,
         downloaded,
+        active_secs: e.rec.active_secs,
+        file_missing: e.rec.file_missing(),
         speed,
         eta_secs,
         active_connections: e.progress.connections.load(Ordering::Relaxed),
@@ -3039,7 +3408,86 @@ fn view_of(e: &Entry, with_parts: bool) -> DownloadView {
         step: Step::from_code(e.progress.step.load(Ordering::Relaxed))
             .filter(|_| status.is_running())
             .map(|st| (st, e.progress.step_done.load(Ordering::Relaxed) as f32 / 1000.0)),
+        mirrors: e.rec.mirrors.clone(),
     }
+}
+
+/// Bytes `start..end` (end exclusive) of a file, asked with one ranged
+/// request; None when the server will not give exactly those.
+async fn fetch_range(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &RequestHeaders,
+    ua: &str,
+    start: u64,
+    end: u64,
+) -> Option<Vec<u8>> {
+    if end <= start {
+        return Some(Vec::new());
+    }
+    let rb = http::request(&http::client_for(client, url), url, headers, ua)
+        .header(reqwest::header::RANGE, format!("bytes={start}-{}", end - 1));
+    let resp = tokio::time::timeout(Duration::from_secs(20), rb.send_ordered()).await.ok()?.ok()?;
+    if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT && !(resp.status() == reqwest::StatusCode::OK && start == 0) {
+        return None;
+    }
+    let body = tokio::time::timeout(Duration::from_secs(20), resp.bytes()).await.ok()?.ok()?;
+    (body.len() as u64 == end - start).then(|| body.to_vec())
+}
+
+/// Undo a `Content-Encoding` on a downloaded file, in place (through a
+/// temporary name): the decoded bytes replace the encoded ones and their
+/// count is returned. Damaged compressed data is an error and the encoded
+/// file stays as it was.
+fn decompress_part(part: &Path, encoding: &str, cancel: &CancellationToken) -> anyhow::Result<u64> {
+    use anyhow::Context as _;
+    use std::io::Read;
+    let file = std::fs::File::open(part)?;
+    let mut reader: Box<dyn Read + Send> = Box::new(file);
+    for tok in encoding.split(',').map(|t| t.trim()).filter(|t| !t.is_empty()).rev() {
+        reader = match tok {
+            "gzip" => Box::new(flate2::read::MultiGzDecoder::new(reader)),
+            "deflate" => Box::new(flate2::read::ZlibDecoder::new(reader)),
+            "br" => Box::new(brotli::Decompressor::new(reader, 64 * 1024)),
+            "zstd" => Box::new(zstd::stream::read::Decoder::new(reader)?),
+            other => anyhow::bail!("unknown content encoding: {other}"),
+        };
+    }
+    let tmp = part.with_extension("sgdecoded");
+    let body = (|reader: &mut dyn Read| -> anyhow::Result<u64> {
+        use std::io::Write;
+        let mut out = std::fs::File::create(&tmp)?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut done = 0u64;
+        loop {
+            if cancel.is_cancelled() {
+                drop(out);
+                return Err(Cancelled.into());
+            }
+            let n = reader.read(&mut buf).context("could not decode the file the server sent compressed")?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n])?;
+            done += n as u64;
+        }
+        out.flush()?;
+        Ok(done)
+    })(&mut reader);
+    let done = match body {
+        Ok(d) => d,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            // damaged compressed data, not a network failure: no retry
+            // brings different bytes (and the io error's kind alone would
+            // read as one: UnexpectedEof is in the network list)
+            return Err(anyhow::Error::new(crate::http::DecodeFailed)
+                .context(format!("could not decode the file the server sent compressed: {e}")));
+        }
+    };
+    std::fs::remove_file(part)?;
+    std::fs::rename(&tmp, part)?;
+    Ok(done)
 }
 
 /// Copy `from` to `to` (another disk), telling how far it is; stops at once
@@ -3250,6 +3698,28 @@ pub struct DetailsEdit {
     pub auth: Option<(String, String)>,
     /// the checksum the file must have ("": none; None: unchanged)
     pub checksum: Option<String>,
+    /// other addresses of the same file (None: unchanged)
+    pub mirrors: Option<Vec<String>>,
+}
+
+/// Mirror addresses as kept: trimmed, web addresses only, de-duplicated,
+/// never the download's own address, at most ten.
+fn clean_mirrors(list: &[String], own: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in list {
+        let m = m.trim();
+        if m.is_empty() || m == own || out.iter().any(|x| x == m) {
+            continue;
+        }
+        if !(m.starts_with("http://") || m.starts_with("https://")) {
+            continue;
+        }
+        out.push(m.to_string());
+        if out.len() >= 10 {
+            break;
+        }
+    }
+    out
 }
 
 /// The download's headers plus a saved site login, if it has none of its own.
@@ -3257,6 +3727,27 @@ fn with_login(s: &Settings, url: &str, h: &RequestHeaders) -> RequestHeaders {
     let mut h = h.clone();
     if h.auth.is_none() {
         h.auth = s.login_for(url);
+    }
+    h
+}
+
+/// The download's headers plus its site rule's own User-Agent and extra
+/// headers (Options > Connection > Site rules), on top of `with_login`.
+fn with_site_rule(s: &Settings, url: &str, h: &RequestHeaders) -> RequestHeaders {
+    let mut h = h.clone();
+    let Some(rule) = s.rule_for(url) else { return h };
+    if let Some(ua) = rule.user_agent.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        h.user_agent = Some(ua.to_string());
+    }
+    for (k, v) in &rule.headers {
+        let k = k.trim();
+        if k.is_empty() {
+            continue;
+        }
+        match h.extra.iter_mut().find(|(ek, _)| ek.eq_ignore_ascii_case(k)) {
+            Some(slot) => slot.1 = v.clone(),
+            None => h.extra.push((k.to_string(), v.clone())),
+        }
     }
     h
 }
@@ -3277,6 +3768,7 @@ async fn ftp_probe(url: &str, headers: &RequestHeaders) -> anyhow::Result<ProbeR
         etag: None,
         headers_used: None,
         digest: None,
+        content_encoding: None,
     })
 }
 
