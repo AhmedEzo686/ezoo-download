@@ -1,12 +1,10 @@
 package com.ezoo.download
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
-import android.provider.Settings
 import android.widget.Toast
 import com.ezoo.download.engine.Engine
 import org.json.JSONObject
@@ -30,20 +28,23 @@ object Folders {
                 done(path)
                 return@launch
             }
-            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-                Toast.makeText(ctx, L.t("folder_access"), Toast.LENGTH_LONG).show()
-                try {
-                    ctx.startActivity(
-                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Exception) {
-                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            } else {
-                Toast.makeText(ctx, L.t("folder_cant_write"), Toast.LENGTH_LONG).show()
-            }
+            // Android 11 and newer: without access to all files (never asked),
+            // an app writes any kind of file only inside Download and Documents
+            val hint = if (Build.VERSION.SDK_INT >= 30) "folder_public" else "folder_cant_write"
+            Toast.makeText(ctx, L.t(hint), Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** The saved folder can't be written any more (it needed access to all
+     * files, which the app no longer has): new files go to Download/Ezoo. */
+    fun checkSaved() {
+        val st = settings()
+        val dir = st.optString("dir")
+        if (dir.isEmpty() || writable(dir)) return
+        Engine.setSettings(
+            EzooApp.downloadRoot().path, st.optBoolean("categoryFolders", true),
+            st.optInt("connections", 8), st.optInt("maxActive", 0),
+        )
     }
 
     /** A folder of the picker as a path: "primary:Movies/X" -> /storage/emulated/0/Movies/X. */

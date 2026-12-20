@@ -35,6 +35,7 @@ class EzooApp : Application() {
         } catch (e: Throwable) {
             e.toString()
         }
+        if (engineError == null) Folders.checkSaved()
         // the browser's protection: its lists, kept fresh
         if (engineError == null) Shield.start(this)
         // downloads that were running when the app was closed go on

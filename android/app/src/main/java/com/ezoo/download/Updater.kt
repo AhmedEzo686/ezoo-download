@@ -26,8 +26,7 @@ import java.io.File
  * The app updates itself, like the Windows program (updates can't be
  * turned off): it looks for a newer version when it starts and every few
  * hours, downloads it (signed by Ezoo Download, checked by its SHA-256) and
- * installs it. Android asks the user to allow it the first time; on Android
- * 12 and newer the later updates install by themselves.
+ * hands it to Android's installer, which asks the user before every update.
  */
 object Updater {
     sealed class State {
@@ -127,9 +126,7 @@ object Updater {
                     val pi = app.packageManager.packageInstaller
                     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                     params.setAppPackageName(app.packageName)
-                    // Android 12 and newer: no question when this app
-                    // installed the version that is there
-                    if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    // Android asks the user every time (answered: STATUS_PENDING_USER_ACTION)
                     if (Build.VERSION.SDK_INT >= 33) params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
                     val f = File(apk)
                     params.setSize(f.length())
