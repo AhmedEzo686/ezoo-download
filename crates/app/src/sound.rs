@@ -23,7 +23,18 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: the system's own player (waited for on a thread of its own, so
+/// no finished player is left behind)
+#[cfg(target_os = "macos")]
+mod imp {
+    pub fn play(path: &str) {
+        if let Ok(mut child) = std::process::Command::new("/usr/bin/afplay").arg(path).spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
     pub fn play(_path: &str) {}
 }

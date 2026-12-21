@@ -1,9 +1,10 @@
 //! Passwords and cookies on the disk: encrypted with the Windows user's own
-//! key (DPAPI, `CryptProtectData`). Only the same Windows user on the same
-//! computer can read them back; a settings or list file copied elsewhere (or
+//! key (DPAPI, `CryptProtectData`), or on macOS with a key kept in the
+//! user's Keychain. Only the same user on the same computer can read them back; a settings or list file copied elsewhere (or
 //! read by another user) shows no password.
 //!
-//! On the disk a protected text looks like `"dpapi:<hex>"`. Files of older
+//! On the disk a protected text looks like `"dpapi:<hex>"` (the same prefix
+//! on macOS, where it is the Keychain-keyed text). Files of older
 //! versions hold plain text: it is read as it is and protected on the next
 //! save. Use the field attributes below:
 //!
@@ -113,7 +114,85 @@ mod os {
     }
 }
 
-#[cfg(not(windows))]
+/// macOS: AES-256-GCM with a random key of this user, kept in the user's
+/// login Keychain (only this Mac user can read it). On the disk a protected
+/// text is the 12-byte nonce, then the encrypted text and its tag.
+#[cfg(target_os = "macos")]
+mod os {
+    use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+    use ring::rand::{SecureRandom, SystemRandom};
+    use std::sync::OnceLock;
+
+    const SERVICE: &str = "Ezoo Download";
+    const ACCOUNT: &str = "settings key";
+    /// errSecItemNotFound: no key yet (any other error: the Keychain said no)
+    const NOT_FOUND: i32 = -25300;
+
+    /// Whether a key is there: when the Keychain said no, secrets are not
+    /// saved at all (never as plain text) and the user types them again.
+    pub fn available() -> bool {
+        key().is_some()
+    }
+
+    /// The unit tests: a key of this run only, never the user's Keychain
+    /// (each test build is a new program the Keychain would ask about)
+    #[cfg(test)]
+    fn key() -> Option<&'static LessSafeKey> {
+        static KEY: OnceLock<Option<LessSafeKey>> = OnceLock::new();
+        KEY.get_or_init(|| {
+            let mut k = [0u8; 32];
+            SystemRandom::new().fill(&mut k).ok()?;
+            Some(LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &k).ok()?))
+        })
+        .as_ref()
+    }
+
+    #[cfg(not(test))]
+    fn key() -> Option<&'static LessSafeKey> {
+        static KEY: OnceLock<Option<LessSafeKey>> = OnceLock::new();
+        KEY.get_or_init(|| {
+            use security_framework::passwords::{get_generic_password, set_generic_password};
+            let raw = match get_generic_password(SERVICE, ACCOUNT) {
+                Ok(k) => k,
+                // only a missing key is made anew: a Keychain that said no
+                // (locked, access denied) must not lose the saved passwords
+                Err(e) if e.code() == NOT_FOUND => {
+                    let mut k = [0u8; 32];
+                    SystemRandom::new().fill(&mut k).ok()?;
+                    set_generic_password(SERVICE, ACCOUNT, &k).ok()?;
+                    k.to_vec()
+                }
+                Err(_) => return None,
+            };
+            Some(LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &raw).ok()?))
+        })
+        .as_ref()
+    }
+
+    pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
+        let key = key()?;
+        let mut nonce = [0u8; NONCE_LEN];
+        SystemRandom::new().fill(&mut nonce).ok()?;
+        let mut sealed = data.to_vec();
+        key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut sealed).ok()?;
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(&sealed);
+        Some(out)
+    }
+
+    pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+        if data.len() < NONCE_LEN {
+            return None;
+        }
+        let (nonce, sealed) = data.split_at(NONCE_LEN);
+        let mut buf = sealed.to_vec();
+        let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
+        let plain = key()?.open_in_place(nonce, Aad::empty(), &mut buf).ok()?;
+        Some(plain.to_vec())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 mod os {
     // other systems (the tests): no user key store, so nothing is encrypted
     pub fn protect(_data: &[u8]) -> Option<Vec<u8>> {
@@ -142,6 +221,10 @@ pub fn seal(plain: &str) -> String {
     }
     let sealed = match os::protect(plain.as_bytes()) {
         Some(enc) => format!("{PREFIX}{}", to_hex(&enc)),
+        // macOS: the Keychain said no (locked, access denied): not saved
+        // rather than saved as plain text
+        #[cfg(target_os = "macos")]
+        None if !os::available() => String::new(),
         None => plain.to_string(),
     };
     // a cookie text is a few KB: keep at most about a thousand of them
@@ -238,5 +321,20 @@ mod tests {
         assert_eq!(t.p, "");
         assert_eq!(t.c, None);
         assert_eq!(seal(""), "");
+    }
+
+    /// macOS: really encrypted (key in the Keychain), read back, and a
+    /// changed byte is caught instead of giving garbage
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_keychain_round_trip() {
+        let sealed = seal("hunter2-mac");
+        assert!(sealed.starts_with("dpapi:"), "not encrypted: {sealed}");
+        assert!(!sealed.contains("hunter2"));
+        assert_eq!(open(&sealed), "hunter2-mac");
+        let mut bad = sealed.clone();
+        let last = bad.pop().unwrap();
+        bad.push(if last == '0' { '1' } else { '0' });
+        assert_eq!(open(&bad), "");
     }
 }

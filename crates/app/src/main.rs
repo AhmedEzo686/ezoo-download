@@ -589,7 +589,7 @@ fn run() -> anyhow::Result<()> {
 
     wire_main(&ui);
     // a new version of the program itself: from GitHub, installed silently
-    update::spawn(&ui.ctx);
+    update::spawn(&ui.ctx, ui.updater.clone());
     wire_add(&ui);
     wire_batch(&ui);
     wire_complete(&ui);
@@ -1358,6 +1358,13 @@ fn wire_main(ui: &Ui) {
     if let Some(d) = ui.updater.upgrade() {
         let w = d.as_weak();
         d.on_close_window(move || {
+            if let Some(d) = w.upgrade() {
+                let _ = d.hide();
+            }
+        });
+        let w = d.as_weak();
+        d.on_open_release(move || {
+            let _ = open::that_detached(update::release_page());
             if let Some(d) = w.upgrade() {
                 let _ = d.hide();
             }

@@ -115,8 +115,10 @@ pub fn zone_identifier(host_url: &str, referrer: Option<&str>) -> String {
 }
 
 /// Mark a downloaded file as coming from the internet, like browsers do:
-/// Windows SmartScreen and Office then warn before it is opened or run.
-/// Best effort (a disk without NTFS streams, e.g. FAT32, has no place for it).
+/// Windows SmartScreen and Office then warn before it is opened or run; on
+/// macOS Gatekeeper checks it (the "com.apple.quarantine" tag Safari and
+/// Chrome write). Best effort (a disk without NTFS streams / extended
+/// attributes, e.g. FAT32, has no place for it).
 pub fn mark_from_internet(file: &Path, host_url: &str, referrer: Option<&str>) {
     #[cfg(windows)]
     {
@@ -124,7 +126,21 @@ pub fn mark_from_internet(file: &Path, host_url: &str, referrer: Option<&str>) {
         stream.push(":Zone.Identifier");
         let _ = std::fs::write(std::path::PathBuf::from(stream), zone_identifier(host_url, referrer));
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let _ = (host_url, referrer);
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        // flags 0081: downloaded, not yet opened (what browsers write)
+        let value = format!("0081;{secs:08x};Ezoo Download;");
+        if let Ok(path) = std::ffi::CString::new(file.as_os_str().as_bytes()) {
+            // SAFETY: NUL-terminated path and name, `value` outlives the call
+            unsafe {
+                libc::setxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0);
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (file, host_url, referrer);
     }
@@ -315,7 +331,22 @@ mod imp {
     pub fn file_system(_dir: &Path) -> Option<String> {
         None
     }
-    pub fn power(_action: AfterDone, _force: bool) {}
+    pub fn power(action: AfterDone, _force: bool) {
+        // macOS: shut down through System Events (open apps may still ask
+        // to save); it has no hibernate of the user's choosing, so sleep
+        #[cfg(target_os = "macos")]
+        {
+            let _ = match action {
+                AfterDone::Shutdown => std::process::Command::new("/usr/bin/osascript")
+                    .args(["-e", "tell application \"System Events\" to shut down"])
+                    .spawn(),
+                AfterDone::Sleep | AfterDone::Hibernate => std::process::Command::new("/usr/bin/pmset").arg("sleepnow").spawn(),
+                _ => return,
+            };
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = action;
+    }
     pub fn idle_secs() -> Option<u64> {
         None
     }
@@ -332,6 +363,21 @@ mod tests {
     fn args() {
         assert_eq!(split_args(r#"/scan "C:\a b\x.zip" -q"#), vec!["/scan", r"C:\a b\x.zip", "-q"]);
         assert_eq!(split_args(""), Vec::<String>::new());
+    }
+
+    /// macOS: Gatekeeper's tag is on a downloaded file
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_quarantine_tag() {
+        let dir = std::env::temp_dir().join(format!("ezoo-q-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("x.dmg");
+        std::fs::write(&f, b"x").unwrap();
+        mark_from_internet(&f, "https://example.com/x.dmg", None);
+        let out = std::process::Command::new("/usr/bin/xattr").args(["-p", "com.apple.quarantine"]).arg(&f).output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let v = String::from_utf8_lossy(&out.stdout);
+        assert!(v.starts_with("0081;") && v.contains(";Ezoo Download;"), "tag: {v:?}");
     }
 
     #[test]

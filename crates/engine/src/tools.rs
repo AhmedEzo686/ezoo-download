@@ -1,5 +1,5 @@
 //! The helper programs that come with Ezoo Download: yt-dlp (finds the video
-//! links) from its GitHub releases, and our own small ffmpeg build (joins video + audio, MP3; built by tools/ffmpeg/build.sh). They live in the "tools" folder
+//! links) from its GitHub releases (the Windows or macOS program), and our own small ffmpeg build (joins video + audio, MP3; built by tools/ffmpeg/build.sh). They live in the "tools" folder
 //! of the install folder. Once a day, silently, Ezoo Download checks for new
 //! versions and updates them, and puts them back if one went missing.
 
@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-/// yt-dlp's one-file program for this Windows: 64-bit, or 32-bit in the
-/// 32-bit build (Windows 10 32-bit). Kept as yt-dlp.exe either way.
-#[cfg(not(target_arch = "x86"))]
+/// yt-dlp's one-file program for this system: Windows 64-bit, or 32-bit in
+/// the 32-bit build (Windows 10 32-bit), or macOS (one program for Apple
+/// silicon and Intel). Kept as yt-dlp(.exe) either way.
+#[cfg(target_os = "macos")]
+const YTDLP_EXE: &str = "yt-dlp_macos";
+#[cfg(all(not(target_os = "macos"), not(target_arch = "x86")))]
 const YTDLP_EXE: &str = "yt-dlp.exe";
 #[cfg(target_arch = "x86")]
 const YTDLP_EXE: &str = "yt-dlp_x86.exe";
@@ -70,17 +73,20 @@ pub fn ytdlp_base_command(tool: &Path) -> Command {
 }
 
 /// Where new copies go: the install folder's "tools" when we may write
-/// there, else our data folder.
+/// there, else our data folder. macOS: always the data folder, never inside
+/// "Ezoo Download.app" (a changed app no longer matches its signature, and
+/// macOS calls it damaged).
 fn writable_dir(name: &str) -> Option<PathBuf> {
+    let ours = |d: &Path| !(cfg!(target_os = "macos") && d.ancestors().any(|a| a.extension().is_some_and(|e| e == "app")));
     // keep updating the copy that is already used
     if let Some(p) = bundled(name) {
         if let Some(dir) = p.parent() {
-            if can_write(dir) {
+            if ours(dir) && can_write(dir) {
                 return Some(dir.to_path_buf());
             }
         }
     }
-    tool_dirs().into_iter().find(|d| std::fs::create_dir_all(d).is_ok() && can_write(d))
+    tool_dirs().into_iter().find(|d| ours(d) && std::fs::create_dir_all(d).is_ok() && can_write(d))
 }
 
 fn can_write(dir: &Path) -> bool {
@@ -155,6 +161,12 @@ async fn download(client: &reqwest::Client, url: &str, dest: &Path, sha256: &str
     if !got.eq_ignore_ascii_case(sha256) {
         let _ = std::fs::remove_file(&tmp);
         anyhow::bail!("the download of {url} does not match its published SHA-256");
+    }
+    // macOS / Linux: the helpers are programs, so they must be runnable
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
     replace(&tmp, dest)
 }
@@ -313,7 +325,7 @@ async fn yt_dlp(client: &reqwest::Client, data_dir: &Path) {
         return;
     }
     if bundled("yt-dlp").is_none() {
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "macos")) {
             if let Some(dir) = writable_dir("yt-dlp") {
                 if let Ok(sums) = get_text(client, YTDLP_SUMS_URL).await {
                     if let Some(sum) = sum_for(&sums, YTDLP_EXE) {
@@ -381,6 +393,8 @@ fn aria2_cleanup() {
 const QJS_VERSION: &str = "v0.18.0";
 const QJS_SHA256: &str = "ff03398d74ea6e6bd3a8e58058f7003225abcac229d7d57775b7aaae812a49c7";
 const QJS_X86_SHA256: &str = "79aa85a8208596dc04333e99726c254d43b9e814803f2100ea593341f2c95b0e";
+const QJS_MAC_ARM_SHA256: &str = "91fe89916d3b0a6c01c4dc8382a99c3c1fd91ecfc214aa81ca051902bcce590d";
+const QJS_MAC_X64_SHA256: &str = "fa2c5dc78095daff566b32fab995ced12927875253b84216b91b834af2ef2b74";
 
 /// A JavaScript engine yt-dlp can use, as yt-dlp's `--js-runtimes` names
 /// it with its place: Deno or Node.js the user has, else our QuickJS
@@ -392,12 +406,17 @@ pub fn js_runtime() -> Option<(&'static str, PathBuf)> {
     if let Some(q) = bundled("qjs") {
         return Some(("quickjs", q));
     }
-    if !cfg!(windows) {
-        return None;
-    }
-    let dir = writable_dir("qjs")?;
     // the 32-bit one in the 32-bit builds (it needs nothing Windows 7 lacks)
-    let (file, sum) = if cfg!(target_arch = "x86") { ("qjs-windows-x86.exe", QJS_X86_SHA256) } else { ("qjs-windows-x86_64.exe", QJS_SHA256) };
+    let (file, sum) = if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") { ("qjs-darwin-arm64", QJS_MAC_ARM_SHA256) } else { ("qjs-darwin-x86_64", QJS_MAC_X64_SHA256) }
+    } else if !cfg!(windows) {
+        return None;
+    } else if cfg!(target_arch = "x86") {
+        ("qjs-windows-x86.exe", QJS_X86_SHA256)
+    } else {
+        ("qjs-windows-x86_64.exe", QJS_SHA256)
+    };
+    let dir = writable_dir("qjs")?;
     let url = format!("https://github.com/quickjs-ng/quickjs/releases/download/{QJS_VERSION}/{file}");
     let dest = dir.join(exe("qjs"));
     // its own small runtime on its own thread: callers may be on one of tokio's
@@ -422,7 +441,12 @@ fn installed_js_runtime() -> Option<(&'static str, PathBuf)> {
     if cfg!(feature = "legacy") {
         return None;
     }
-    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    // macOS: an app opened from the Finder / Dock doesn't get the shell's
+    // PATH, so Homebrew's folders are looked at too
+    if cfg!(target_os = "macos") {
+        path.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
     let home = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf());
     let mut deno_dirs = path.clone();
     if let Some(h) = &home {

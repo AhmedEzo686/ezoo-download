@@ -167,6 +167,7 @@
  "Ezoo Download is up to date": "Ezoo Download обновлён",
  "Version {} is the newest version.": "Версия {} — самая новая.",
  "Version {} is available": "Доступна версия {}",
+ "Download the new version from its release page.": "Скачайте новую версию со страницы выпуска.",
  "This copy was not installed with the setup, so it cannot update itself.": "Эта копия установлена не через установщик, поэтому не может обновиться сама.",
  "Downloading version {}…": "Загрузка версии {}…",
  "Installing version {}…": "Установка версии {}…",

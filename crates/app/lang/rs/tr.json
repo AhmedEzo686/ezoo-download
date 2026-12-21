@@ -167,6 +167,7 @@
  "Ezoo Download is up to date": "Ezoo Download güncel",
  "Version {} is the newest version.": "Sürüm {} en yeni sürüm.",
  "Version {} is available": "Sürüm {} mevcut",
+ "Download the new version from its release page.": "Yeni sürümü yayın sayfasından indirin.",
  "This copy was not installed with the setup, so it cannot update itself.": "Bu kopya kurulum programıyla kurulmadığı için kendini güncelleyemez.",
  "Downloading version {}…": "Sürüm {} indiriliyor…",
  "Installing version {}…": "Sürüm {} kuruluyor…",

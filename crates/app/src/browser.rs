@@ -167,12 +167,23 @@ pub(crate) fn prepare_extension_folders() {
     }
 }
 
+/// The program's folder, where the add-in folders sit next to it. None on
+/// macOS inside "Ezoo Download.app": a changed app no longer matches its
+/// signature (macOS calls it damaged), so the data folder is used there.
+fn exe_dir() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    if cfg!(target_os = "macos") && dir.ancestors().any(|a| a.extension().is_some_and(|e| e == "app")) {
+        return None;
+    }
+    Some(dir)
+}
+
 /// "Repair the browser add-in": every file of the add-in folders is written
 /// again as it came with the program, and the add-in (it sees the new
 /// number) forgets what it kept and starts again.
 pub(crate) fn repair_extension() -> bool {
     let mut ok = true;
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+    for dir in exe_dir().into_iter().chain([swiftget_engine::default_data_dir()]) {
         for (name, firefox) in [("extension", false), ("extension-firefox", true)] {
             let d = dir.join(name);
             if d.is_dir() {
@@ -201,10 +212,10 @@ pub(crate) fn repair_extension() -> bool {
 /// program's data folder is used.
 fn extension_dir(firefox: bool) -> Option<PathBuf> {
     let name = if firefox { "extension-firefox" } else { "extension" };
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    let next_to = dir.join(name);
-    if put_extension(&next_to, firefox) {
-        return Some(next_to);
+    if let Some(next_to) = exe_dir().map(|d| d.join(name)) {
+        if put_extension(&next_to, firefox) {
+            return Some(next_to);
+        }
     }
     let own = swiftget_engine::default_data_dir().join(name);
     put_extension(&own, firefox).then_some(own)
@@ -215,7 +226,7 @@ fn extension_dir(firefox: bool) -> Option<PathBuf> {
 /// one of them gets its id from that folder.
 pub(crate) fn extension_folders() -> Vec<PathBuf> {
     let mut all = Vec::new();
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = exe_dir() {
         all.push(dir.join("extension"));
     }
     all.push(swiftget_engine::default_data_dir().join("extension"));

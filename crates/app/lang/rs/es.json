@@ -167,6 +167,7 @@
  "Ezoo Download is up to date": "Ezoo Download está actualizado",
  "Version {} is the newest version.": "La versión {} es la más reciente.",
  "Version {} is available": "La versión {} está disponible",
+ "Download the new version from its release page.": "Descarga la nueva versión desde su página de publicación.",
  "This copy was not installed with the setup, so it cannot update itself.": "Esta copia no se instaló con el instalador, así que no puede actualizarse sola.",
  "Downloading version {}…": "Descargando la versión {}…",
  "Installing version {}…": "Instalando la versión {}…",
