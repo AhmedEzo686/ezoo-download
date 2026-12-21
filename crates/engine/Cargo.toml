@@ -63,6 +63,12 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 librqbit-core = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-ring"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# saved passwords / cookies: their key in the user's Keychain (secret.rs);
+# downloaded files marked as from the internet (system.rs)
+security-framework = "3"
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

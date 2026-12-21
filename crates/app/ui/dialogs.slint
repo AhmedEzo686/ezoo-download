@@ -1835,8 +1835,13 @@ export component TipDialog inherits ThemedWindow {
                 }
             }
         }
+        // the window's spare height goes here, never to the buttons
+        Rectangle {
+            vertical-stretch: 1;
+        }
         HRow {
             spacing: 8px;
+            vertical-stretch: 0;
             CheckBox {
                 text: @tr("Show tips at startup");
                 checked <=> root.show-on-start;
@@ -4493,13 +4498,15 @@ export component UpdateDialog inherits ThemedWindow {
     always-on-top: root.front;
     title: @tr("Check for updates");
     preferred-width: 460px;
-    // 0 checking, 1 newest already, 2 downloading, 3 installing, 4 problem
+    // 0 checking, 1 newest already, 2 downloading, 3 installing, 4 problem,
+    // 5 a new version to get from its release page (macOS)
     in property <int> state;
     in property <string> heading;
     in property <string> detail;
     // 0..1 while downloading (-1 = size unknown)
     in property <float> progress: -1;
     callback close-window();
+    callback open-release();
     VerticalLayout {
         padding: 18px;
         spacing: 12px;
@@ -4565,6 +4572,13 @@ export component UpdateDialog inherits ThemedWindow {
         }
         HRow {
             alignment: end;
+            if root.state == 5: Button {
+                text: @tr("Download");
+                primary: true;
+                clicked => {
+                    root.open-release();
+                }
+            }
             Button {
                 text: root.state == 2 || root.state == 3 ? @tr("Hide") : @tr("Close");
                 primary: root.state == 1 || root.state == 4;

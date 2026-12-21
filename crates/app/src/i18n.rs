@@ -443,6 +443,10 @@ const AR: &[(&str, &str)] = &[
         "الإصدار {} متاح",
     ),
     (
+        "Download the new version from its release page.",
+        "حمّل الإصدار الجديد من صفحة الإصدار.",
+    ),
+    (
         "This copy was not installed with the setup, so it cannot update itself.",
         "هذه النسخة لم تُثبَّت ببرنامج الإعداد، لذلك لا يمكنها تحديث نفسها.",
     ),

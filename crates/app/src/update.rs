@@ -10,7 +10,7 @@
 use swiftget_engine::sync::LockOk;
 use crate::i18n::{t, tf};
 use crate::message;
-use crate::{open_window, Ctx, Ui};
+use crate::{open_window, Ctx, Ui, UpdateDialog};
 use slint::ComponentHandle;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,7 +40,41 @@ fn apply_as(setup: PathBuf, sha256: String, visible: bool) {
     }
 }
 
-pub fn spawn(ctx: &Ctx) {
+/// The page of the newest release, where the Mac version is downloaded.
+pub fn release_page() -> String {
+    format!("https://github.com/{}/releases/latest", selfupdate::REPO)
+}
+
+/// The update window as "version X is available" with a Download button
+/// (macOS: the program can't install a new version of itself there yet).
+fn show_available(d: &UpdateDialog, version: &str) {
+    d.set_state(5);
+    d.set_heading(tf("Version {} is available", &[&version]).into());
+    d.set_detail(t("Download the new version from its release page.").into());
+    d.set_progress(-1.0);
+}
+
+pub fn spawn(ctx: &Ctx, updater: slint::Weak<UpdateDialog>) {
+    // macOS: no installer to run, so a newer version is shown (once a
+    // start, then every few hours while the program stays open)
+    if cfg!(target_os = "macos") {
+        let client = ctx.mgr.client();
+        ctx.rt.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            loop {
+                if let Ok(Some(rel)) = selfupdate::check(&client).await {
+                    let _ = updater.upgrade_in_event_loop(move |d| {
+                        show_available(&d, &rel.version);
+                        open_window!(d);
+                    });
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+            }
+        });
+        return;
+    }
+    let _ = updater;
     // leftovers of an update that is installed now
     if let Ok(rd) = std::fs::read_dir(update_dir()) {
         for e in rd.flatten() {
@@ -222,6 +256,10 @@ pub fn check_now(ui: &Ui) {
             }
             Ok(Some(rel)) => rel,
         };
+        if cfg!(target_os = "macos") {
+            tell(&shared, 5, tf("Version {} is available", &[&rel.version]), t("Download the new version from its release page."), -1.0);
+            return finish(&shared);
+        }
         if !selfupdate::installed() {
             tell(
                 &shared,
